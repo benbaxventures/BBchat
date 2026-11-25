@@ -21,6 +21,8 @@ import {
   setConsent,
   track,
 } from "./analytics.js";
+import { LIVE, friendlyError } from "./backend/api.js";
+import { useLive } from "./backend/useLive.js";
 import {
   checkPin,
   isPin,
@@ -163,8 +165,9 @@ export default function App({ onReset }) {
     [chats, setChats] = React.useState(
       () => savedState?.chats ?? makeSeedChats(),
     ),
+    // Live mode starts with no chat open; the demo opens its first sample chat.
     [activeChatId, setActiveChatId] = React.useState(
-      savedState?.activeChatId ?? 1,
+      LIVE ? 0 : (savedState?.activeChatId ?? 1),
     ),
     [search, setSearch] = React.useState(""),
     [filter, setFilter] = React.useState("All"),
@@ -224,7 +227,9 @@ export default function App({ onReset }) {
     [scheduleText, setScheduleText] = React.useState("BENBAX weekly update"),
     [scheduled, setScheduled] = React.useState(
       () =>
-        savedState?.scheduled ?? [
+        savedState?.scheduled ??
+        // live mode starts empty; the demo has one sample item
+        (LIVE ? [] : null) ?? [
           {
             id: 1,
             at: atClock(-1, "09:00"), // tomorrow, 9am
@@ -285,20 +290,50 @@ export default function App({ onReset }) {
     messagesRef = React.useRef(null),
     // BB-17: the number as it will be verified (+233 without the leading 0).
     phoneInfo = normalisePhone(country.c, phone),
-    activeChat = chats.find((m) => m.id === activeChatId) || chats[0],
     notificationsOn = notifications && notifPerm === "granted";
+  // Live mode: waiting for the server, its error messages, and the "New chat" form.
+  const [busy, setBusy] = React.useState(false),
+    [formError, setFormError] = React.useState(""),
+    [newChatMode, setNewChatMode] = React.useState("person"),
+    [newChatPhone, setNewChatPhone] = React.useState(""),
+    [newGroupTitle, setNewGroupTitle] = React.useState(""),
+    [newGroupPhones, setNewGroupPhones] = React.useState("");
+  // Live mode (the app is built with the Supabase settings): sign-in, chats and messages
+  // come from the BBchat server. Otherwise everything below uses the on-device demo data.
+  const live = useLive({
+    enabled: LIVE,
+    activeChatId,
+    // BB-18: a message that arrives while BBchat is in the background shows a notification.
+    onIncoming: (chat, msg) => {
+      if (notificationsOn && document.hidden)
+        showNotice(chat.name, msg.text || "New message", `chat-${chat.id}`);
+    },
+    onError: (text) => setToast(text),
+  });
+  const allChats = LIVE ? live.chats : chats;
+  const activeChat = LIVE
+    ? allChats.find((m) => m.id === activeChatId)
+    : allChats.find((m) => m.id === activeChatId) || allChats[0];
   (React.useEffect(() => {
     if (screen === "splash") {
+      // Live mode: wait until we know whether this device is signed in.
+      if (LIVE && live.status === "loading") return;
       // BB-07: a returning signed-in user goes straight back to their chats.
-      let m = setTimeout(
-        () => setScreen(savedState?.signedIn ? "app" : "welcome"),
-        1900,
-      );
+      const next = !LIVE
+        ? savedState?.signedIn
+          ? "app"
+          : "welcome"
+        : live.status !== "signedIn"
+          ? "welcome"
+          : live.profile?.name
+            ? "app"
+            : "profile";
+      let m = setTimeout(() => setScreen(next), 1900);
       return () => clearTimeout(m);
     }
     // savedState is read once at start-up and never changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen]),
+  }, [screen, live.status]),
     React.useEffect(() => {
       if (screen === "otp" && resendSeconds > 0) {
         let m = setTimeout(() => setResendSeconds(resendSeconds - 1), 1000);
@@ -318,6 +353,17 @@ export default function App({ onReset }) {
         return () => clearTimeout(m);
       }
     }, [toast]));
+  // Live mode: show the profile stored on the server.
+  React.useEffect(() => {
+    if (!LIVE || !live.profile) return;
+    const { name, about, color, phone } = live.profile;
+    setProfile({ name, about, color, phone });
+  }, [live.profile]);
+  // Live mode: if the session ends (for example signed out on another tab), go back to the start.
+  React.useEffect(() => {
+    if (LIVE && live.status === "signedOut" && screen === "app")
+      setScreen("welcome");
+  }, [live.status, screen]);
   // BB-04: put the chosen theme on <html> so the colour variables in index.css
   // (and Tailwind `dark:` classes) apply to the whole page, body included.
   React.useEffect(() => {
@@ -329,10 +375,11 @@ export default function App({ onReset }) {
   React.useEffect(() => {
     if (screen !== "app") return;
     saveState({
-      signedIn: true,
-      profile,
-      chats,
-      activeChatId,
+      // Live mode: the server keeps the chats and the sign-in; this device keeps settings only.
+      signedIn: !LIVE,
+      profile: LIVE ? undefined : profile,
+      chats: LIVE ? undefined : chats,
+      activeChatId: LIVE ? undefined : activeChatId,
       plugins,
       scheduled,
       darkMode,
@@ -408,8 +455,28 @@ export default function App({ onReset }) {
     if (screen !== "app") return;
     const deliver = () => {
       const now = Date.now();
-      const due = scheduled.filter((x) => !x.sent && x.at && x.at <= now);
+      const due = scheduled.filter(
+        (x) =>
+          !x.sent &&
+          x.at &&
+          x.at <= now &&
+          (!LIVE || allChats.some((c) => c.id === x.chatId)),
+      );
       if (!due.length) return;
+      if (LIVE) {
+        setScheduled((list) =>
+          list.map((x) =>
+            due.some((d) => d.id === x.id) ? { ...x, sent: true } : x,
+          ),
+        );
+        for (const d of due)
+          live.send(d.chatId, { kind: "text", text: d.text });
+        return showToast(
+          due.length === 1
+            ? "Scheduled message sent"
+            : `${due.length} scheduled messages sent`,
+        );
+      }
       setScheduled((list) =>
         list.map((x) =>
           due.some((d) => d.id === x.id) ? { ...x, sent: true } : x,
@@ -444,15 +511,37 @@ export default function App({ onReset }) {
     deliver();
     const timer = setInterval(deliver, 15000);
     return () => clearInterval(timer);
-  }, [screen, scheduled]);
+    // live.send and allChats change often; the list length is enough to retry once chats load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, scheduled, allChats.length]);
   // BB-07: log out = forget everything saved on this device and start fresh.
-  const logOut = () => {
+  const logOut = async () => {
+    if (LIVE) await live.signOut().catch(() => {});
     clearSaved();
     if (onReset) onReset();
     else window.location.reload();
   };
   let showToast = (m) => setToast(m),
-    verifyOtp = () => {
+    verifyOtp = async () => {
+      if (LIVE) {
+        // Live mode: the server checks the SMS code.
+        if (busy) return;
+        if (otp.join("").length !== 6) {
+          setFormError("Enter all 6 digits.");
+          return;
+        }
+        (setBusy(true), setFormError(""));
+        try {
+          const p = await live.verifyCode(phoneInfo.e164, otp.join(""));
+          setScreen(p?.name ? "app" : "profile");
+        } catch (e) {
+          setFormError(friendlyError(e));
+          (setOtpError(true), setTimeout(() => setOtpError(false), 500));
+        } finally {
+          setBusy(false);
+        }
+        return;
+      }
       if (otp.join("") === "123456") {
         setProfile((p) => ({ ...p, phone: phoneInfo.e164 }));
         setScreen("profile");
@@ -472,6 +561,13 @@ export default function App({ onReset }) {
     sendMessage = (m, C = "text", T = {}) => {
       if (!m.trim() && C === "text") return;
       track("message_sent", { kind: C });
+      if (LIVE) {
+        // Live mode: shown at once as "sending", then delivered to the other people in the chat.
+        if (!activeChat) return;
+        live.send(activeChat.id, { kind: C, text: m, ...T });
+        (setDraft(""), setShowAttach(false), setShowEmoji(false));
+        return;
+      }
       let F = {
         id: Date.now(),
         from: "me",
@@ -525,6 +621,7 @@ export default function App({ onReset }) {
         }, 1400));
     },
     votePoll = (m, C) => {
+      if (LIVE) return live.vote(m, C);
       (setChats((T) =>
         T.map((F) => ({
           ...F,
@@ -550,7 +647,7 @@ export default function App({ onReset }) {
       ),
         showToast("Vote counted"));
     },
-    visibleChats = chats.filter(
+    visibleChats = allChats.filter(
       (m) =>
         (filter === "All" ||
           (filter === "Unread" && m.unread > 0) ||
@@ -588,8 +685,12 @@ export default function App({ onReset }) {
     },
     openChat = (m) => {
       track("chat_open", {
-        chat_type: chats.find((c) => c.id === m)?.group ? "group" : "direct",
+        chat_type: allChats.find((c) => c.id === m)?.group ? "group" : "direct",
       });
+      if (LIVE) {
+        (setActiveChatId(m), setTab("chats"), live.openChat(m));
+        return;
+      }
       (setActiveChatId(m),
         setTab("chats"),
         setChats((C) =>
@@ -630,6 +731,51 @@ export default function App({ onReset }) {
           ? "Thanks — usage counting is on"
           : "Usage counting is off",
       );
+    },
+    // Live mode: the "New chat" sheet.
+    openNewChat = () => {
+      (setNewChatPhone(""), setNewGroupTitle(""), setNewGroupPhones(""));
+      (setFormError(""), setNewChatMode("person"), setSheet("newchat"));
+    },
+    startChat = async () => {
+      const n = normalisePhone(country.c, newChatPhone);
+      if (!n.ok) return setFormError(n.error);
+      (setBusy(true), setFormError(""));
+      try {
+        const chatId = await live.startDirect(n.e164);
+        setSheet("");
+        openChat(chatId);
+      } catch (e) {
+        setFormError(friendlyError(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    startGroup = async () => {
+      if (!newGroupTitle.trim()) return setFormError("Give the group a name.");
+      const lines = newGroupPhones
+        .split(/[\n,;]+/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+      const parsed = lines.map((x) => normalisePhone(country.c, x));
+      const bad = lines.filter((_, i) => !parsed[i].ok);
+      if (bad.length)
+        return setFormError(`Check these numbers: ${bad.join(", ")}`);
+      (setBusy(true), setFormError(""));
+      try {
+        const { chatId, missing } = await live.createGroup(
+          newGroupTitle.trim(),
+          parsed.map((x) => x.e164),
+        );
+        setSheet("");
+        openChat(chatId);
+        if (missing.length)
+          showToast(`Not on BBchat yet: ${missing.join(", ")}`);
+      } catch (e) {
+        setFormError(friendlyError(e));
+      } finally {
+        setBusy(false);
+      }
     },
     openLockSheet = () => {
       (setPinInput(""), setPinInput2(""), setPinError(""), setSheet("lock"));
@@ -782,7 +928,9 @@ export default function App({ onReset }) {
                 Agree and Continue →
               </button>
               <p className="text-[11px] text-white/45 text-center mt-3">
-                By continuing you agree to the BBchat local preview terms.
+                {LIVE
+                  ? "By continuing you agree to BBchat’s terms of use."
+                  : "By continuing you agree to the BBchat local preview terms."}
               </p>
             </div>
           </div>
@@ -837,7 +985,9 @@ export default function App({ onReset }) {
               Enter your number
             </h1>
             <p className="text-sm text-[var(--muted)]">
-              BBchat will send a 6-digit demo code.
+              {LIVE
+                ? "We’ll text you a 6-digit code."
+                : "BBchat will send a 6-digit demo code."}
             </p>
           </div>
           <div className="mt-8 bg-[var(--card)] border border-[var(--line)] rounded-3xl p-5 shadow-sm">
@@ -894,24 +1044,39 @@ export default function App({ onReset }) {
               )
             )}
             <button
-              onClick={() => {
+              disabled={busy}
+              onClick={async () => {
                 if (!phoneInfo.ok) {
                   setPhoneError(phoneInfo.error);
                   return;
                 }
-                setOtp(["", "", "", "", "", ""]);
+                if (LIVE) {
+                  // Live mode: the server texts a real code to this number.
+                  setBusy(true);
+                  try {
+                    await live.sendCode(phoneInfo.e164);
+                  } catch (e) {
+                    setPhoneError(friendlyError(e));
+                    return;
+                  } finally {
+                    setBusy(false);
+                  }
+                }
+                (setOtp(["", "", "", "", "", ""]), setFormError(""));
                 (setResendSeconds(30), setCanResend(false), setScreen("otp"));
               }}
-              className="w-full mt-5 bg-[#25D366] text-[#0a1931] font-extrabold py-4 rounded-2xl"
+              className="w-full mt-5 bg-[#25D366] text-[#0a1931] font-extrabold py-4 rounded-2xl disabled:opacity-60"
             >
-              Next →
+              {busy ? "Sending code…" : "Next →"}
             </button>
-            <button
-              onClick={() => setShowQr(!showQr)}
-              className="w-full mt-3 border border-[var(--line)] py-3 rounded-2xl font-bold flex items-center justify-center gap-2"
-            >
-              <QrCodeIcon size={18} /> {showQr ? "Hide QR" : "Use QR instead"}
-            </button>
+            {!LIVE && (
+              <button
+                onClick={() => setShowQr(!showQr)}
+                className="w-full mt-3 border border-[var(--line)] py-3 rounded-2xl font-bold flex items-center justify-center gap-2"
+              >
+                <QrCodeIcon size={18} /> {showQr ? "Hide QR" : "Use QR instead"}
+              </button>
+            )}
             {showQr && (
               <div className="mt-4 bg-white p-4 rounded-2xl text-center border">
                 <div className="mx-auto w-40 h-40 grid grid-cols-5 gap-1">
@@ -937,10 +1102,12 @@ export default function App({ onReset }) {
               </div>
             )}
           </div>
-          <p className="text-center text-xs text-[var(--muted)] mt-4">
-            {"Demo OTP is "}
-            <b>123456</b>
-          </p>
+          {!LIVE && (
+            <p className="text-center text-xs text-[var(--muted)] mt-4">
+              {"Demo OTP is "}
+              <b>123456</b>
+            </p>
+          )}
         </div>
       ),
     });
@@ -969,7 +1136,9 @@ export default function App({ onReset }) {
               {phoneInfo.display}
             </h1>
             <p className="text-sm text-[var(--muted)] mt-1">
-              Enter the 6-digit code sent in this demo.
+              {LIVE
+                ? "Enter the 6-digit code we sent by SMS."
+                : "Enter the 6-digit code sent in this demo."}
             </p>
             <div
               role="group"
@@ -997,6 +1166,7 @@ export default function App({ onReset }) {
                   }}
                   onChange={(T) => {
                     const F = T.target.value.replace(/[^0-9]/g, "");
+                    setFormError("");
                     if (F.length > 1) {
                       // Typed over a filled box: keep the new digit. Autofill: spread the code.
                       if (F.length === 2 && otp[C]) {
@@ -1022,23 +1192,37 @@ export default function App({ onReset }) {
                 />
               ))}
             </div>
-            {otpError && (
-              <p className="text-red-500 text-sm mt-3 font-bold">
-                That code didn’t match. Try 123456.
-              </p>
-            )}
+            {LIVE
+              ? formError && (
+                  <p
+                    role="alert"
+                    className="text-red-500 text-sm mt-3 font-bold"
+                  >
+                    {formError}
+                  </p>
+                )
+              : otpError && (
+                  <p className="text-red-500 text-sm mt-3 font-bold">
+                    That code didn’t match. Try 123456.
+                  </p>
+                )}
             <button
               onClick={verifyOtp}
-              className="w-full mt-6 bg-[#25D366] text-[#0a1931] font-extrabold py-4 rounded-2xl"
+              disabled={busy}
+              className="w-full mt-6 bg-[#25D366] text-[#0a1931] font-extrabold py-4 rounded-2xl disabled:opacity-60"
             >
-              Verify
+              {busy ? "Checking…" : "Verify"}
             </button>
             <button
               disabled={!canResend}
               onClick={() => {
-                (setResendSeconds(30),
-                  setCanResend(false),
-                  showToast("Demo code resent: 123456"));
+                (setResendSeconds(30), setCanResend(false));
+                if (LIVE)
+                  live
+                    .sendCode(phoneInfo.e164)
+                    .then(() => setFormError("A new code is on its way."))
+                    .catch((e) => setFormError(friendlyError(e)));
+                else showToast("Demo code resent: 123456");
               }}
               className="w-full mt-3 font-bold py-3 disabled:opacity-50"
             >
@@ -1046,12 +1230,14 @@ export default function App({ onReset }) {
                 ? "Resend code"
                 : "Resend in 00:" + String(resendSeconds).padStart(2, "0")}
             </button>
-            <div className="bg-[#d9fdd3] text-[#0a1931] p-4 rounded-2xl mt-6 text-sm">
-              <b>Demo hint:</b>
-              {" Use "}
-              <b>123456</b>
-              {" to continue."}
-            </div>
+            {!LIVE && (
+              <div className="bg-[#d9fdd3] text-[#0a1931] p-4 rounded-2xl mt-6 text-sm">
+                <b>Demo hint:</b>
+                {" Use "}
+                <b>123456</b>
+                {" to continue."}
+              </div>
+            )}
           </div>
         </div>
       ),
@@ -1134,10 +1320,30 @@ export default function App({ onReset }) {
               }
               className="w-full mt-2 px-4 py-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] outline-none"
             />
+            {formError && (
+              <p role="alert" className="text-red-500 text-sm mt-3 font-bold">
+                {formError}
+              </p>
+            )}
             <button
-              disabled={!profile.name.trim()}
-              onClick={() => {
-                if (!savedState?.signedIn && !newUserTracked.current) {
+              disabled={!profile.name.trim() || busy}
+              onClick={async () => {
+                const isNew = LIVE
+                  ? !live.profile?.name
+                  : !savedState?.signedIn;
+                if (LIVE) {
+                  // Live mode: save the name, about and colour on the server.
+                  (setBusy(true), setFormError(""));
+                  try {
+                    await live.saveProfile(profile);
+                  } catch (e) {
+                    setFormError(friendlyError(e));
+                    return;
+                  } finally {
+                    setBusy(false);
+                  }
+                }
+                if (isNew && !newUserTracked.current) {
                   newUserTracked.current = true;
                   track("new_user");
                 }
@@ -1145,7 +1351,7 @@ export default function App({ onReset }) {
               }}
               className="w-full mt-6 bg-[#25D366] text-[#0a1931] font-extrabold py-4 rounded-2xl disabled:opacity-40"
             >
-              Done → Enter BBchat
+              {busy ? "Saving…" : "Done → Enter BBchat"}
             </button>
           </div>
         </div>
@@ -1217,8 +1423,18 @@ export default function App({ onReset }) {
             <div className="max-w-[1480px] mx-auto bg-[var(--surface)] lg:rounded-[24px] overflow-hidden shadow-2xl flex flex-col min-h-[100dvh] lg:min-h-[calc(100dvh-24px)]">
               <div className="bg-[#075E54] text-white px-3 sm:px-4 py-2 flex items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[#25D366] live-dot" />
-                  <b>Demo mode • local only</b>
+                  <span
+                    className={`w-2 h-2 rounded-full live-dot ${!LIVE || live.connection === "online" ? "bg-[#25D366]" : "bg-[#f2b705]"}`}
+                  />
+                  <b>
+                    {!LIVE
+                      ? "Demo mode • local only"
+                      : live.connection === "online"
+                        ? "Connected"
+                        : live.connection === "offline"
+                          ? "Offline • will catch up"
+                          : "Connecting…"}
+                  </b>
                   <span className="hidden sm:inline opacity-70">
                     • Katamanso • Apolonia • Tema
                   </span>
@@ -1305,14 +1521,27 @@ export default function App({ onReset }) {
                     </div>
                   )}
                   <div className="p-3">
-                    <div className="flex items-center gap-2 bg-[var(--surface)] rounded-2xl px-3 py-2.5">
-                      <SearchIcon size={18} className="text-[var(--muted)]" />
-                      <input
-                        value={search}
-                        onChange={(m) => setSearch(m.target.value)}
-                        placeholder="Search or start new chat"
-                        className="bg-transparent outline-none w-full text-sm"
-                      />
+                    <div className="flex gap-2">
+                      <div className="flex-1 min-w-0 flex items-center gap-2 bg-[var(--surface)] rounded-2xl px-3 py-2.5">
+                        <SearchIcon size={18} className="text-[var(--muted)]" />
+                        <input
+                          value={search}
+                          onChange={(m) => setSearch(m.target.value)}
+                          placeholder={
+                            LIVE ? "Search chats" : "Search or start new chat"
+                          }
+                          aria-label="Search chats"
+                          className="bg-transparent outline-none w-full text-sm"
+                        />
+                      </div>
+                      {LIVE && (
+                        <button
+                          onClick={openNewChat}
+                          className="shrink-0 px-3 rounded-2xl bg-[#25D366] text-[#0a1931] font-extrabold text-sm flex items-center gap-1"
+                        >
+                          <PlusIcon size={18} /> New chat
+                        </button>
+                      )}
                     </div>
                     <div className="flex gap-2 mt-3 overflow-x-auto no-scrollbar">
                       {["All", "Unread", "Favourites", "Groups"].map((m) => (
@@ -1361,8 +1590,10 @@ export default function App({ onReset }) {
                       </button>
                     ))}
                     {visibleChats.length === 0 && (
-                      <p className="text-center text-sm text-[var(--muted)] py-10">
-                        No chats in this view.
+                      <p className="text-center text-sm text-[var(--muted)] py-10 px-4">
+                        {LIVE && allChats.length === 0
+                          ? "No chats yet. Tap New chat and enter a friend’s phone number."
+                          : "No chats in this view."}
                       </p>
                     )}
                   </div>
@@ -1516,7 +1747,9 @@ export default function App({ onReset }) {
                                     ? "Start a call"
                                     : sheet === "lock"
                                       ? "Chat lock"
-                                      : "My profile"}
+                                      : sheet === "newchat"
+                                        ? "New chat"
+                                        : "My profile"}
               </h3>
               <button
                 onClick={() => setSheet("")}
@@ -1531,12 +1764,14 @@ export default function App({ onReset }) {
                   QUESTION
                 </label>
                 <input
+                  aria-label="Poll question"
                   value={pollQuestion}
                   onChange={(m) => setPollQuestion(m.target.value)}
                   className="w-full mt-1 p-3.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] outline-none font-bold"
                 />
                 {pollOptions.map((m, C) => (
                   <input
+                    aria-label={`Option ${C + 1}`}
                     value={m}
                     onChange={(T) => {
                       let F = [...pollOptions];
@@ -1562,7 +1797,7 @@ export default function App({ onReset }) {
                   className="w-full mt-4 bg-[#25D366] text-[#0a1931] font-extrabold py-3.5 rounded-2xl"
                 >
                   {"Send poll to "}
-                  {activeChat.name}
+                  {activeChat?.name}
                 </button>
               </div>
             )}
@@ -1655,7 +1890,7 @@ export default function App({ onReset }) {
                       {" • "}
                       {payMethod}
                       {" • To "}
-                      {activeChat.name}
+                      {activeChat?.name}
                     </p>
                     <button
                       onClick={() => {
@@ -1781,12 +2016,13 @@ export default function App({ onReset }) {
                 </div>
                 <p className="text-xs text-[var(--muted)] mt-2">
                   {"Sends to "}
-                  <b>{activeChat.name}</b>
+                  <b>{activeChat?.name ?? "the open chat"}</b>
                   {" while BBchat is open on this device."}
                 </p>
                 <button
                   onClick={() => {
                     const at = fromInputs(scheduleDate, scheduleTime);
+                    if (!activeChat) return showToast("Open a chat first");
                     if (!scheduleText.trim())
                       return showToast("Type a message first");
                     if (!(at > Date.now()))
@@ -1961,6 +2197,112 @@ export default function App({ onReset }) {
                 </p>
               </div>
             )}
+            {sheet === "newchat" && (
+              // Live mode: start a one-to-one chat by phone number, or make a group.
+              <form
+                className="mt-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  newChatMode === "person" ? startChat() : startGroup();
+                }}
+              >
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    ["person", "One person"],
+                    ["group", "Group"],
+                  ].map(([k, label]) => (
+                    <button
+                      type="button"
+                      key={k}
+                      onClick={() => (setNewChatMode(k), setFormError(""))}
+                      className={`py-2.5 rounded-2xl font-bold text-sm ${newChatMode === k ? "bg-[#075E54] text-white" : "bg-[var(--surface)]"}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {newChatMode === "person" ? (
+                  <>
+                    <label
+                      htmlFor="new-chat-phone"
+                      className="block text-xs font-bold text-[var(--muted)] mt-4"
+                    >
+                      {`THEIR PHONE NUMBER (${country.c})`}
+                    </label>
+                    <input
+                      id="new-chat-phone"
+                      type="tel"
+                      inputMode="tel"
+                      value={newChatPhone}
+                      onChange={(e) => (
+                        setNewChatPhone(e.target.value),
+                        setFormError("")
+                      )}
+                      placeholder={
+                        PHONE_RULES[country.c]?.example ?? "24 123 4567"
+                      }
+                      className="w-full mt-1 p-3.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] outline-none font-bold"
+                    />
+                  </>
+                ) : (
+                  <>
+                    <label
+                      htmlFor="new-group-title"
+                      className="block text-xs font-bold text-[var(--muted)] mt-4"
+                    >
+                      GROUP NAME
+                    </label>
+                    <input
+                      id="new-group-title"
+                      value={newGroupTitle}
+                      maxLength={80}
+                      onChange={(e) => (
+                        setNewGroupTitle(e.target.value),
+                        setFormError("")
+                      )}
+                      placeholder="e.g. Tema Traders"
+                      className="w-full mt-1 p-3.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] outline-none font-bold"
+                    />
+                    <label
+                      htmlFor="new-group-phones"
+                      className="block text-xs font-bold text-[var(--muted)] mt-3"
+                    >
+                      {`MEMBERS' PHONE NUMBERS (${country.c}), ONE PER LINE`}
+                    </label>
+                    <textarea
+                      id="new-group-phones"
+                      rows={4}
+                      value={newGroupPhones}
+                      onChange={(e) => (
+                        setNewGroupPhones(e.target.value),
+                        setFormError("")
+                      )}
+                      placeholder={"024 123 4567\n054 765 4321"}
+                      className="w-full mt-1 p-3.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] outline-none"
+                    />
+                  </>
+                )}
+                {formError && (
+                  <p
+                    role="alert"
+                    className="text-red-500 text-sm font-bold mt-2"
+                  >
+                    {formError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full mt-4 bg-[#25D366] text-[#0a1931] font-extrabold py-3.5 rounded-2xl disabled:opacity-60"
+                >
+                  {busy
+                    ? "Please wait…"
+                    : newChatMode === "person"
+                      ? "Start chat"
+                      : "Create group"}
+                </button>
+              </form>
+            )}
             {sheet === "lock" && (
               <form
                 className="mt-4"
@@ -2033,7 +2375,7 @@ export default function App({ onReset }) {
                 )}
               </form>
             )}
-            {sheet === "call" && (
+            {sheet === "call" && activeChat && (
               <div className="mt-4 text-center">
                 <Avatar chat={activeChat} size={72} />
                 <h4 className="font-display text-xl font-extrabold mt-3">
@@ -2120,6 +2462,26 @@ export default function App({ onReset }) {
     );
   }
   function ChatPane({ mobile = false }) {
+    if (!activeChat)
+      return (
+        <section className="flex-1 grid place-items-center p-6 text-center text-[var(--muted)]">
+          <div>
+            <div className="mx-auto w-fit">
+              <Logo size={64} />
+            </div>
+            <p className="font-display text-xl font-extrabold text-[var(--ink)] mt-4">
+              BBchat
+            </p>
+            <p className="text-sm mt-1">
+              {LIVE
+                ? "Choose a chat, or tap New chat to start one."
+                : "Choose a chat."}
+            </p>
+          </div>
+        </section>
+      );
+    const comingLater = () =>
+      showToast("Voice and video calls are coming in a later version.");
     return (
       <section className="flex-1 flex flex-col min-h-0 min-w-0">
         <header className="bg-[var(--card)] border-b border-[var(--line)] px-3 py-2.5 flex items-center gap-2">
@@ -2135,21 +2497,25 @@ export default function App({ onReset }) {
           <Avatar chat={activeChat} />
           <button
             className="flex-1 min-w-0 text-left"
-            onClick={() => setSheet("profile")}
+            onClick={() => !LIVE && setSheet("profile")}
           >
             <b className="block truncate text-sm sm:text-base">
               {activeChat.name}
             </b>
             <span className="text-xs text-[#128C7E]">
-              {activeChat.online
-                ? "Online"
-                : `Last seen ${activeChat.at ? formatChatTime(activeChat.at) : activeChat.time} • Tap for profile`}
+              {LIVE
+                ? activeChat.group
+                  ? "Group chat"
+                  : activeChat.otherPhone
+                : activeChat.online
+                  ? "Online"
+                  : `Last seen ${activeChat.at ? formatChatTime(activeChat.at) : activeChat.time} • Tap for profile`}
             </span>
           </button>
           <div className="flex gap-0.5">
             <button
               onClick={() => {
-                setSheet("call");
+                LIVE ? comingLater() : setSheet("call");
               }}
               className="p-2.5 rounded-full hover:bg-[var(--surface)]"
               aria-label="Video call"
@@ -2157,7 +2523,7 @@ export default function App({ onReset }) {
               <VideoIcon size={20} />
             </button>
             <button
-              onClick={() => setSheet("call")}
+              onClick={() => (LIVE ? comingLater() : setSheet("call"))}
               className="p-2.5 rounded-full hover:bg-[var(--surface)]"
               aria-label="Voice call"
             >
@@ -2173,8 +2539,9 @@ export default function App({ onReset }) {
           </div>
         </header>
         <div className="bg-[#e7dfc9] dark:bg-[#16241f] text-center text-[11px] py-1.5 px-3 text-[#0a1931] dark:text-white">
-          🔒 Demo mode — messages stay on this device and are not sent or
-          encrypted
+          {LIVE
+            ? "🔒 Sent over an encrypted connection and kept on the BBchat server. Not end-to-end encrypted."
+            : "🔒 Demo mode — messages stay on this device and are not sent or encrypted"}
         </div>
         <div
           ref={messagesRef}
@@ -2251,6 +2618,11 @@ export default function App({ onReset }) {
                     <div
                       className={`max-w-[84%] sm:max-w-[68%] px-3.5 py-2.5 rounded-2xl shadow-sm text-sm leading-relaxed ${C.from === "me" ? "bg-[#d9fdd3] dark:bg-[#005c4b] rounded-tr-sm" : "bg-white dark:bg-[#202c33] rounded-tl-sm"}`}
                     >
+                      {LIVE && activeChat.group && C.from === "them" && (
+                        <b className="block text-xs text-[#128C7E]">
+                          {C.senderName}
+                        </b>
+                      )}
                       {C.kind === "poll" && C.poll ? (
                         <div>
                           <b>
@@ -2270,7 +2642,10 @@ export default function App({ onReset }) {
                                 key={F}
                               >
                                 <span className="flex justify-between text-xs font-bold">
-                                  <span>{T.label}</span>
+                                  <span>
+                                    {T.label}
+                                    {C.poll.mine === F ? " ✓" : ""}
+                                  </span>
                                   <span>
                                     {Math.round((T.votes / R) * 100)}%
                                   </span>
@@ -2321,12 +2696,22 @@ export default function App({ onReset }) {
                       )}
                       <span className="flex justify-end items-center gap-1 mt-1 text-[10px] text-[var(--muted)]">
                         {C.at ? clock(C.at) : C.time}{" "}
-                        {C.from === "me" && (
-                          <CheckCheckIcon
-                            size={14}
-                            className="text-[#53bdeb]"
-                          />
-                        )}
+                        {C.from === "me" &&
+                          (C.failed ? (
+                            <button
+                              onClick={() => live.retry(activeChat.id, C)}
+                              className="text-red-600 font-bold"
+                            >
+                              Not sent • Tap to retry
+                            </button>
+                          ) : C.pending ? (
+                            <span>Sending…</span>
+                          ) : (
+                            <CheckCheckIcon
+                              size={14}
+                              className="text-[#53bdeb]"
+                            />
+                          ))}
                       </span>
                     </div>
                   </div>
@@ -2502,6 +2887,7 @@ export default function App({ onReset }) {
           <div>
             <h2 className="font-display text-3xl font-extrabold">Status</h2>
             <p className="text-sm text-[var(--muted)]">
+              {LIVE ? "Preview: status updates are not shared yet. " : ""}
               Updates disappear after 24 hours.
             </p>
           </div>
@@ -2596,45 +2982,57 @@ export default function App({ onReset }) {
     return (
       <section className="flex-1 overflow-y-auto p-4 sm:p-6">
         <h2 className="font-display text-3xl font-extrabold">Calls</h2>
-        <p className="text-sm text-[var(--muted)]">Recent BBchat calls.</p>
-        <div className="mt-5 space-y-2">
-          {makeSeedCalls().map((C, T) => (
-            <div
-              className="bg-[var(--card)] border border-[var(--line)] rounded-3xl p-4 flex items-center gap-3"
-              key={T}
-            >
-              <div className="w-11 h-11 rounded-full bg-[#075E54] text-white grid place-items-center font-bold">
-                {C.n.slice(0, 2)}
-              </div>
-              <div className="flex-1 min-w-0">
-                <b className="block truncate">{C.n}</b>
-                <small
-                  className={
-                    C.miss ? "text-red-500 font-bold" : "text-[var(--muted)]"
-                  }
+        {LIVE ? (
+          <p className="text-sm text-[var(--muted)] mt-2">
+            Voice and video calls are coming in a later version of BBchat.
+          </p>
+        ) : (
+          <p className="text-sm text-[var(--muted)]">Recent BBchat calls.</p>
+        )}
+        {!LIVE && (
+          <>
+            <div className="mt-5 space-y-2">
+              {makeSeedCalls().map((C, T) => (
+                <div
+                  className="bg-[var(--card)] border border-[var(--line)] rounded-3xl p-4 flex items-center gap-3"
+                  key={T}
                 >
-                  {C.kind}
-                  {" • "}
-                  {formatChatTime(C.at)}
-                </small>
-              </div>
-              <button
-                onClick={() => {
-                  (setActiveCall(C.n), showToast(`Calling ${C.n}…`));
-                }}
-                className="bg-[#25D366] text-[#0a1931] px-3 py-2 rounded-full text-xs font-bold"
-              >
-                Call back
-              </button>
+                  <div className="w-11 h-11 rounded-full bg-[#075E54] text-white grid place-items-center font-bold">
+                    {C.n.slice(0, 2)}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <b className="block truncate">{C.n}</b>
+                    <small
+                      className={
+                        C.miss
+                          ? "text-red-500 font-bold"
+                          : "text-[var(--muted)]"
+                      }
+                    >
+                      {C.kind}
+                      {" • "}
+                      {formatChatTime(C.at)}
+                    </small>
+                  </div>
+                  <button
+                    onClick={() => {
+                      (setActiveCall(C.n), showToast(`Calling ${C.n}…`));
+                    }}
+                    className="bg-[#25D366] text-[#0a1931] px-3 py-2 rounded-full text-xs font-bold"
+                  >
+                    Call back
+                  </button>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-        <button
-          onClick={() => setSheet("call")}
-          className="w-full mt-4 bg-[#0a1931] text-white py-3.5 rounded-2xl font-bold"
-        >
-          Start new call
-        </button>
+            <button
+              onClick={() => setSheet("call")}
+              className="w-full mt-4 bg-[#0a1931] text-white py-3.5 rounded-2xl font-bold"
+            >
+              Start new call
+            </button>
+          </>
+        )}
       </section>
     );
   }
@@ -2645,6 +3043,11 @@ export default function App({ onReset }) {
         <p className="text-sm text-[var(--muted)]">
           Follow updates without joining a group.
         </p>
+        {LIVE && (
+          <p className="mt-3 text-xs font-bold bg-[#f2b705] text-[#0a1931] rounded-2xl px-3 py-2">
+            Preview: not shared with other people yet. Chats are live.
+          </p>
+        )}
         <div className="grid sm:grid-cols-2 gap-3 mt-5">
           {[
             {
@@ -2704,6 +3107,11 @@ export default function App({ onReset }) {
         <p className="text-sm text-[var(--muted)]">
           Bring related groups together.
         </p>
+        {LIVE && (
+          <p className="mt-3 text-xs font-bold bg-[#f2b705] text-[#0a1931] rounded-2xl px-3 py-2">
+            Preview: not shared with other people yet. Chats are live.
+          </p>
+        )}
         <div className="mt-5 space-y-3">
           {[
             {
