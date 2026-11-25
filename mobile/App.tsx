@@ -64,10 +64,19 @@ type Tab = "Chats" | "Updates" | "Communities" | "Dashboard" | "Calls";
 type InboxFilter = "all" | "unread" | "groups" | "archived" | "starred";
 
 
+/** Light initials on dark colours (people choose their colour in the web app), dark ones otherwise. */
+function isDark(hex: string): boolean {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return false;
+  const n = parseInt(m[1], 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  return 0.299 * r + 0.587 * g + 0.114 * b < 140;
+}
+
 function Avatar({ initials, color, size = 54 }: { initials: string; color: string; size?: number }) {
   return (
     <View style={[styles.avatar, { width: size, height: size, borderRadius: size / 2, backgroundColor: color }]}>
-      <Text style={[styles.avatarText, { fontSize: size * 0.3 }]}>{initials}</Text>
+      <Text style={[styles.avatarText, { fontSize: size * 0.3 }, isDark(color) && styles.avatarTextLight]}>{initials}</Text>
     </View>
   );
 }
@@ -1237,7 +1246,7 @@ export default function App() {
                     </Pressable>
                   )}
                 </View>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterList}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll} contentContainerStyle={styles.filterList}>
                   {([
                     { id: "all", label: "All" },
                     { id: "unread", label: "Unread" },
@@ -1996,6 +2005,8 @@ const styles = StyleSheet.create({
   sectionTitle: { color: "#87948E", fontSize: 11, fontWeight: "800", letterSpacing: 1.15 },
   secondaryHeading: { marginTop: 34, marginBottom: 8 },
   seeAll: { color: palette.deepGreen, fontSize: 12, fontWeight: "700" },
+  // Keep the row its natural height when the chat list below is short.
+  filterScroll: { flexGrow: 0, flexShrink: 0 },
   filterList: { paddingHorizontal: 22, paddingBottom: 8, gap: 8 },
   filterChip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: palette.canvas, borderWidth: 1, borderColor: palette.line },
   activeFilterChip: { backgroundColor: palette.deepGreen, borderColor: palette.deepGreen },
@@ -2005,6 +2016,7 @@ const styles = StyleSheet.create({
   chatRow: { minHeight: 77, flexDirection: "row", alignItems: "center", gap: 11 },
   chatMore: { width: 26, height: 44, alignItems: "center", justifyContent: "center" },
   avatar: { alignItems: "center", justifyContent: "center", position: "relative" },
+  avatarTextLight: { color: palette.white },
   avatarText: { color: "#394940", fontWeight: "800", letterSpacing: 0.1 },
   chatSummary: { flex: 1, height: "100%", justifyContent: "center", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },
   chatTitleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
