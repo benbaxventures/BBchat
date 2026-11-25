@@ -3,9 +3,36 @@ import React, { Fragment } from "react";
 import logoUrl from "./assets/benbax-logo-288.webp";
 import logoSmallUrl from "./assets/benbax-logo-64.png";
 import { loadSaved, saveState, clearSaved } from "./storage.js";
+import { normalisePhone, otpDigits, PHONE_RULES } from "./phone.js";
 import {
-  nowTime,
-  SEED_CHATS,
+  atClock,
+  clock,
+  dayLabel,
+  defaultScheduleTime,
+  formatChatTime,
+  fromInputs,
+  toDateInput,
+  toTimeInput,
+} from "./time.js";
+import { notifyPermission, requestNotify, showNotice } from "./notify.js";
+import {
+  analyticsAvailable,
+  getConsent,
+  setConsent,
+  track,
+} from "./analytics.js";
+import {
+  checkPin,
+  isPin,
+  lockSupported,
+  makeLock,
+  MAX_TRIES,
+  RELOCK_AFTER_MS,
+  WAIT_MS,
+} from "./lock.js";
+import {
+  makeSeedChats,
+  makeSeedCalls,
   COUNTRIES,
   AUTO_REPLIES,
   EMOJIS,
@@ -133,8 +160,12 @@ export default function App({ onReset }) {
     ),
     [showQr, setShowQr] = React.useState(false),
     [tab, setTab] = React.useState("chats"),
-    [chats, setChats] = React.useState(savedState?.chats ?? SEED_CHATS),
-    [activeChatId, setActiveChatId] = React.useState(savedState?.activeChatId ?? 1),
+    [chats, setChats] = React.useState(
+      () => savedState?.chats ?? makeSeedChats(),
+    ),
+    [activeChatId, setActiveChatId] = React.useState(
+      savedState?.activeChatId ?? 1,
+    ),
     [search, setSearch] = React.useState(""),
     [filter, setFilter] = React.useState("All"),
     [draft, setDraft] = React.useState(""),
@@ -143,30 +174,32 @@ export default function App({ onReset }) {
     [showEmoji, setShowEmoji] = React.useState(false),
     [showAttach, setShowAttach] = React.useState(false),
     [showPlugins, setShowPlugins] = React.useState(false),
-    [plugins, setPlugins] = React.useState(savedState?.plugins ?? {
-      Stickers: true,
-      GIFs: true,
-      Polls: true,
-      Payments: true,
-      Location: true,
-      "AI Assistant": true,
-      "Business Catalog": true,
-      "Status Saver": false,
-      Backup: true,
-      Themes: true,
-      Privacy: true,
-      "Disappearing Messages": false,
-      "Voice Changer": false,
-      "Video Filters": false,
-      Translate: true,
-      Scheduler: true,
-      Broadcast: true,
-      Channels: true,
-      Communities: true,
-      Games: true,
-      Music: true,
-      Files: true,
-    }),
+    [plugins, setPlugins] = React.useState(
+      savedState?.plugins ?? {
+        Stickers: true,
+        GIFs: true,
+        Polls: true,
+        Payments: true,
+        Location: true,
+        "AI Assistant": true,
+        "Business Catalog": true,
+        "Status Saver": false,
+        Backup: true,
+        Themes: true,
+        Privacy: true,
+        "Disappearing Messages": false,
+        "Voice Changer": false,
+        "Video Filters": false,
+        Translate: true,
+        Scheduler: true,
+        Broadcast: true,
+        Channels: true,
+        Communities: true,
+        Games: true,
+        Music: true,
+        Files: true,
+      },
+    ),
     [sheet, setSheet] = React.useState(""),
     [pollQuestion, setPollQuestion] = React.useState(
       "Which time works for the BENBAX meetup?",
@@ -181,42 +214,90 @@ export default function App({ onReset }) {
     [payMethod, setPayMethod] = React.useState("MTN MoMo"),
     [payPin, setPayPin] = React.useState(""),
     [payStep, setPayStep] = React.useState("form"),
-    [scheduleDate, setScheduleDate] = React.useState("2026-06-20"),
-    [scheduleTime, setScheduleTime] = React.useState("10:00"),
+    // BB-19: the scheduler starts one hour from now (it was fixed at 2026-06-20, already past).
+    [scheduleDate, setScheduleDate] = React.useState(() =>
+      toDateInput(defaultScheduleTime()),
+    ),
+    [scheduleTime, setScheduleTime] = React.useState(() =>
+      toTimeInput(defaultScheduleTime()),
+    ),
     [scheduleText, setScheduleText] = React.useState("BENBAX weekly update"),
-    [scheduled, setScheduled] = React.useState(savedState?.scheduled ?? [
-      {
-        d: "2026-06-20",
-        t: "09:00",
-        text: "Send Tema Traders market update",
-      },
-    ]),
+    [scheduled, setScheduled] = React.useState(
+      () =>
+        savedState?.scheduled ?? [
+          {
+            id: 1,
+            at: atClock(-1, "09:00"), // tomorrow, 9am
+            text: "Send Tema Traders market update",
+            chatId: 9,
+            chatName: "Tema Traders",
+            sent: false,
+          },
+        ],
+    ),
     [board, setBoard] = React.useState(Array(9).fill("")),
     [gameResult, setGameResult] = React.useState(""),
     [translatePhrase, setTranslatePhrase] = React.useState("Thank you"),
     [translateLang, setTranslateLang] = React.useState("Twi"),
     // BB-04: start from the device's light/dark setting; the Settings toggle then overrides it.
     [darkMode, setDarkMode] = React.useState(
-      () => savedState?.darkMode ?? window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false,
+      () =>
+        savedState?.darkMode ??
+        window.matchMedia?.("(prefers-color-scheme: dark)").matches ??
+        false,
     ),
-    [wallpaper, setWallpaper] = React.useState(savedState?.wallpaper ?? "Classic"),
-    [notifications, setNotifications] = React.useState(savedState?.notifications ?? true),
-    [chatLock, setChatLock] = React.useState(savedState?.chatLock ?? false),
-    [followedChannels, setFollowedChannels] = React.useState(savedState?.followedChannels ?? [1]),
+    [wallpaper, setWallpaper] = React.useState(
+      savedState?.wallpaper ?? "Classic",
+    ),
+    // BB-18: Notifications is on only when the person switched it on AND the browser allowed it.
+    [notifications, setNotifications] = React.useState(
+      savedState?.notifications ?? false,
+    ),
+    [notifPerm, setNotifPerm] = React.useState(notifyPermission),
+    // BB-18: chat lock = a 4-digit PIN (stored only as a salted hash) asked when the app opens
+    // and after it has been in the background for a minute.
+    [chatLock, setChatLock] = React.useState(
+      Boolean(savedState?.chatLock && savedState?.lock),
+    ),
+    [lock, setLock] = React.useState(savedState?.lock ?? null),
+    [locked, setLocked] = React.useState(
+      Boolean(savedState?.chatLock && savedState?.lock),
+    ),
+    [pinInput, setPinInput] = React.useState(""),
+    [pinInput2, setPinInput2] = React.useState(""),
+    [pinError, setPinError] = React.useState(""),
+    [pinTries, setPinTries] = React.useState(0),
+    [pinWaitUntil, setPinWaitUntil] = React.useState(0),
+    // BB-15: analytics consent ("granted" / "denied" / null = not asked). Only used when the
+    // site is built with a GA4 Measurement ID.
+    [consent, setConsentState] = React.useState(getConsent),
+    [followedChannels, setFollowedChannels] = React.useState(
+      savedState?.followedChannels ?? [1],
+    ),
     [myStatus, setMyStatus] = React.useState(
       savedState?.myStatus ?? "Building BENBAX from Katamanso ✨",
     ),
     [activeCall, setActiveCall] = React.useState(""),
     [menuOpen, setMenuOpen] = React.useState(false),
+    hiddenAt = React.useRef(0),
+    newUserTracked = React.useRef(false),
     otpRefs = React.useRef([]),
     messagesRef = React.useRef(null),
-    activeChat = chats.find((m) => m.id === activeChatId) || chats[0];
-  React.useEffect(() => {
+    // BB-17: the number as it will be verified (+233 without the leading 0).
+    phoneInfo = normalisePhone(country.c, phone),
+    activeChat = chats.find((m) => m.id === activeChatId) || chats[0],
+    notificationsOn = notifications && notifPerm === "granted";
+  (React.useEffect(() => {
     if (screen === "splash") {
       // BB-07: a returning signed-in user goes straight back to their chats.
-      let m = setTimeout(() => setScreen(savedState?.signedIn ? "app" : "welcome"), 1900);
+      let m = setTimeout(
+        () => setScreen(savedState?.signedIn ? "app" : "welcome"),
+        1900,
+      );
       return () => clearTimeout(m);
     }
+    // savedState is read once at start-up and never changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen]),
     React.useEffect(() => {
       if (screen === "otp" && resendSeconds > 0) {
@@ -236,7 +317,7 @@ export default function App({ onReset }) {
         let m = setTimeout(() => setToast(""), 2600);
         return () => clearTimeout(m);
       }
-    }, [toast]);
+    }, [toast]));
   // BB-04: put the chosen theme on <html> so the colour variables in index.css
   // (and Tailwind `dark:` classes) apply to the whole page, body included.
   React.useEffect(() => {
@@ -248,10 +329,122 @@ export default function App({ onReset }) {
   React.useEffect(() => {
     if (screen !== "app") return;
     saveState({
-      signedIn: true, profile, chats, activeChatId, plugins, scheduled,
-      darkMode, wallpaper, notifications, chatLock, followedChannels, myStatus,
+      signedIn: true,
+      profile,
+      chats,
+      activeChatId,
+      plugins,
+      scheduled,
+      darkMode,
+      wallpaper,
+      notifications,
+      chatLock,
+      lock,
+      followedChannels,
+      myStatus,
     });
-  }, [screen, profile, chats, activeChatId, plugins, scheduled, darkMode, wallpaper, notifications, chatLock, followedChannels, myStatus]);
+  }, [
+    screen,
+    profile,
+    chats,
+    activeChatId,
+    plugins,
+    scheduled,
+    darkMode,
+    wallpaper,
+    notifications,
+    chatLock,
+    lock,
+    followedChannels,
+    myStatus,
+  ]);
+  // BB-18: lock again when the app comes back after a minute or more in the background.
+  React.useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) hiddenAt.current = Date.now();
+      else {
+        setNotifPerm(notifyPermission()); // the person may have changed it in the browser
+        if (
+          chatLock &&
+          hiddenAt.current &&
+          Date.now() - hiddenAt.current >= RELOCK_AFTER_MS
+        )
+          setLocked(true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [chatLock]);
+  // BB-19: if the scheduler's time has passed since it was last opened, start again from now + 1 h.
+  React.useEffect(() => {
+    if (sheet !== "schedule") return;
+    if (!(fromInputs(scheduleDate, scheduleTime) > Date.now())) {
+      const t = defaultScheduleTime();
+      setScheduleDate(toDateInput(t));
+      setScheduleTime(toTimeInput(t));
+    }
+    // only when the sheet opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sheet]);
+  // BB-15: count which add-ons are opened (the sheet name only, nothing typed in it).
+  React.useEffect(() => {
+    if (
+      [
+        "poll",
+        "pay",
+        "location",
+        "gif",
+        "sticker",
+        "schedule",
+        "game",
+        "translate",
+      ].includes(sheet)
+    )
+      track("plugin_used", { plugin: sheet });
+  }, [sheet]);
+  // BB-19: scheduled messages are sent when their time comes (checked every 15 s while the app is open;
+  // ones that fell due while it was closed are sent on the next open).
+  React.useEffect(() => {
+    if (screen !== "app") return;
+    const deliver = () => {
+      const now = Date.now();
+      const due = scheduled.filter((x) => !x.sent && x.at && x.at <= now);
+      if (!due.length) return;
+      setScheduled((list) =>
+        list.map((x) =>
+          due.some((d) => d.id === x.id) ? { ...x, sent: true } : x,
+        ),
+      );
+      setChats((list) =>
+        list.map((c) => {
+          const mine = due.filter((d) => d.chatId === c.id);
+          if (!mine.length) return c;
+          const msgs = mine.map((d, i) => ({
+            id: now + i,
+            from: "me",
+            text: d.text,
+            at: now,
+            scheduled: true,
+          }));
+          return {
+            ...c,
+            messages: [...c.messages, ...msgs],
+            last: msgs[msgs.length - 1].text,
+            at: now,
+            time: undefined,
+          };
+        }),
+      );
+      showToast(
+        due.length === 1
+          ? "Scheduled message sent"
+          : `${due.length} scheduled messages sent`,
+      );
+    };
+    deliver();
+    const timer = setInterval(deliver, 15000);
+    return () => clearInterval(timer);
+  }, [screen, scheduled]);
   // BB-07: log out = forget everything saved on this device and start fresh.
   const logOut = () => {
     clearSaved();
@@ -260,27 +453,42 @@ export default function App({ onReset }) {
   };
   let showToast = (m) => setToast(m),
     verifyOtp = () => {
-      if (otp.join("") === "123456") setScreen("profile");
-      else setOtpError(true), setTimeout(() => setOtpError(false), 500);
+      if (otp.join("") === "123456") {
+        setProfile((p) => ({ ...p, phone: phoneInfo.e164 }));
+        setScreen("profile");
+      } else (setOtpError(true), setTimeout(() => setOtpError(false), 500));
+    },
+    // BB-17: put several digits (paste or SMS autofill) into the boxes, starting at box `start`.
+    fillOtp = (start, digits) => {
+      const next = [...otp];
+      let i = start;
+      for (const d of digits) {
+        if (i > 5) break;
+        next[i++] = d;
+      }
+      setOtp(next);
+      otpRefs.current[Math.min(i, 5)]?.focus();
     },
     sendMessage = (m, C = "text", T = {}) => {
       if (!m.trim() && C === "text") return;
+      track("message_sent", { kind: C });
       let F = {
         id: Date.now(),
         from: "me",
         text: m,
         kind: C,
         ...T,
-        time: nowTime(),
+        at: Date.now(),
       };
-      setChats((R) =>
+      (setChats((R) =>
         R.map((ne) =>
           ne.id === activeChatId
             ? {
                 ...ne,
                 messages: [...ne.messages, F],
                 last: m || T.poll?.q || "New message",
-                time: "now",
+                at: F.at,
+                time: undefined,
               }
             : ne,
         ),
@@ -291,11 +499,12 @@ export default function App({ onReset }) {
         setIsTyping(true),
         setTimeout(() => {
           setIsTyping(false);
+          const chatName = activeChat.name;
           let R = {
             id: Date.now() + 1,
             from: "them",
             text: AUTO_REPLIES[Math.floor(Math.random() * AUTO_REPLIES.length)],
-            time: nowTime(),
+            at: Date.now(),
           };
           setChats((ne) =>
             ne.map((ie) =>
@@ -304,14 +513,19 @@ export default function App({ onReset }) {
                     ...ie,
                     messages: [...ie.messages, R],
                     last: R.text,
+                    at: R.at,
+                    time: undefined,
                   }
                 : ie,
             ),
           );
-        }, 1400);
+          // BB-18: a reply that arrives while BBchat is in the background shows a notification.
+          if (notificationsOn && document.hidden)
+            showNotice(chatName, R.text, `chat-${activeChatId}`);
+        }, 1400));
     },
     votePoll = (m, C) => {
-      setChats((T) =>
+      (setChats((T) =>
         T.map((F) => ({
           ...F,
           messages: F.messages.map((R) =>
@@ -334,7 +548,7 @@ export default function App({ onReset }) {
           ),
         })),
       ),
-        showToast("Vote counted");
+        showToast("Vote counted"));
     },
     visibleChats = chats.filter(
       (m) =>
@@ -368,12 +582,15 @@ export default function App({ onReset }) {
       if (!F) {
         let R = C.map((ne, ie) => (ne ? null : ie)).filter((ne) => ne !== null);
         if (R.length)
-          (C[R[Math.floor(Math.random() * R.length)]] = "O"), (F = T(C));
+          ((C[R[Math.floor(Math.random() * R.length)]] = "O"), (F = T(C)));
       }
-      setBoard(C), setGameResult(F);
+      (setBoard(C), setGameResult(F));
     },
     openChat = (m) => {
-      setActiveChatId(m),
+      track("chat_open", {
+        chat_type: chats.find((c) => c.id === m)?.group ? "group" : "direct",
+      });
+      (setActiveChatId(m),
         setTab("chats"),
         setChats((C) =>
           C.map((T) =>
@@ -384,17 +601,77 @@ export default function App({ onReset }) {
                 }
               : T,
           ),
+        ));
+    },
+    // BB-18: the Notifications switch asks the browser for permission when it is turned on.
+    toggleNotifications = async () => {
+      if (notificationsOn) {
+        setNotifications(false);
+        return showToast("Notifications off");
+      }
+      const perm = await requestNotify();
+      setNotifPerm(perm);
+      if (perm === "granted") {
+        setNotifications(true);
+        showToast("Notifications on");
+      } else {
+        setNotifications(false);
+        showToast(
+          perm === "unsupported"
+            ? "This browser can’t show notifications"
+            : "Notifications are blocked. Allow them in your browser’s site settings.",
+        );
+      }
+    },
+    chooseConsent = (v) => {
+      (setConsent(v), setConsentState(v));
+      showToast(
+        v === "granted"
+          ? "Thanks — usage counting is on"
+          : "Usage counting is off",
+      );
+    },
+    openLockSheet = () => {
+      (setPinInput(""), setPinInput2(""), setPinError(""), setSheet("lock"));
+    },
+    turnOnLock = async () => {
+      if (!lockSupported())
+        return setPinError("Chat lock needs a secure (https) connection.");
+      if (!isPin(pinInput)) return setPinError("Choose 4 digits.");
+      if (pinInput !== pinInput2)
+        return setPinError("The two PINs don’t match.");
+      setLock(await makeLock(pinInput));
+      (setChatLock(true), setSheet(""), showToast("Chat lock on"));
+    },
+    turnOffLock = async () => {
+      if (!(await checkPin(pinInput, lock))) return setPinError("Wrong PIN.");
+      (setChatLock(false),
+        setLock(null),
+        setSheet(""),
+        showToast("Chat lock off"));
+    },
+    unlock = async () => {
+      if (Date.now() < pinWaitUntil) return;
+      if (await checkPin(pinInput, lock)) {
+        (setLocked(false), setPinInput(""), setPinError(""), setPinTries(0));
+        return;
+      }
+      const tries = pinTries + 1;
+      (setPinTries(tries), setPinInput(""));
+      if (tries >= MAX_TRIES) {
+        (setPinWaitUntil(Date.now() + WAIT_MS), setPinTries(0));
+        setPinError(
+          `Too many wrong PINs. Try again in ${WAIT_MS / 1000} seconds.`,
+        );
+      } else
+        setPinError(
+          `Wrong PIN. ${MAX_TRIES - tries} ${MAX_TRIES - tries === 1 ? "try" : "tries"} left.`,
         );
     },
     themeClass = darkMode ? "dark" : "";
   if (screen === "splash")
     return (
-      <div
-        className="relative min-h-[100dvh] bg-[#0a1931] text-white grid place-items-center p-6 overflow-x-clip"
-        style={{
-          paddingTop: "var(--safe-area-inset-top)",
-        }}
-      >
+      <div className="relative min-h-[100dvh] bg-[#0a1931] text-white grid place-items-center p-6 overflow-x-clip safe-pad">
         <div className="relative text-center">
           <div className="mx-auto w-fit">
             <Logo size={96} />
@@ -580,7 +857,10 @@ export default function App({ onReset }) {
                 </button>
               ))}
             </div>
-            <label className="block text-xs font-bold text-[var(--muted)] mt-6">
+            <label
+              htmlFor="phone-number"
+              className="block text-xs font-bold text-[var(--muted)] mt-6"
+            >
               PHONE NUMBER
             </label>
             <div className="flex mt-2 border border-[var(--line)] rounded-2xl overflow-hidden bg-[var(--surface)]">
@@ -588,25 +868,39 @@ export default function App({ onReset }) {
                 {country.c}
               </span>
               <input
+                id="phone-number"
+                type="tel"
+                autoComplete="tel-national"
                 value={phone}
-                onChange={(m) =>
-                  setPhone(m.target.value.replace(/[^0-9]/g, ""))
-                }
+                onChange={(m) => {
+                  setPhone(m.target.value.replace(/[^0-9]/g, ""));
+                  setPhoneError("");
+                }}
                 inputMode="numeric"
-                placeholder="24 123 4567"
+                placeholder={PHONE_RULES[country.c]?.example ?? "24 123 4567"}
                 className="flex-1 min-w-0 px-4 py-4 bg-transparent outline-none font-bold"
               />
             </div>
-            {phoneError && (
-              <p className="text-red-500 text-sm mt-2">{phoneError}</p>
+            {phoneError ? (
+              <p role="alert" className="text-red-500 text-sm mt-2">
+                {phoneError}
+              </p>
+            ) : (
+              phoneInfo.ok && (
+                <p className="text-xs text-[var(--muted)] mt-2">
+                  {"We’ll verify "}
+                  <b>{phoneInfo.display}</b>
+                </p>
+              )
             )}
             <button
               onClick={() => {
-                if (phone.length < 9) {
-                  setPhoneError("Enter at least 9 digits for this demo.");
+                if (!phoneInfo.ok) {
+                  setPhoneError(phoneInfo.error);
                   return;
                 }
-                setResendSeconds(30), setCanResend(false), setScreen("otp");
+                setOtp(["", "", "", "", "", ""]);
+                (setResendSeconds(30), setCanResend(false), setScreen("otp"));
               }}
               className="w-full mt-5 bg-[#25D366] text-[#0a1931] font-extrabold py-4 rounded-2xl"
             >
@@ -672,12 +966,14 @@ export default function App({ onReset }) {
             </p>
             <h1 className="font-display text-3xl font-extrabold mt-5">
               {"Verify "}
-              {country.c} {phone}
+              {phoneInfo.display}
             </h1>
             <p className="text-sm text-[var(--muted)] mt-1">
               Enter the 6-digit code sent in this demo.
             </p>
             <div
+              role="group"
+              aria-label="6-digit code"
               className={`flex gap-2 sm:gap-3 mt-8 ${otpError ? "shake" : ""}`}
             >
               {otp.map((m, C) => (
@@ -686,17 +982,40 @@ export default function App({ onReset }) {
                     otpRefs.current[C] = T;
                   }}
                   value={m}
+                  type="text"
                   inputMode="numeric"
-                  maxLength={1}
+                  pattern="[0-9]*"
+                  // BB-17: the first box accepts the phone's SMS code suggestion (iOS and Android).
+                  autoComplete={C === 0 ? "one-time-code" : "off"}
+                  aria-label={`Digit ${C + 1} of 6`}
+                  onPaste={(T) => {
+                    // BB-17: pasting "123456" (or "Your code is 123 456") fills all six boxes.
+                    const digits = otpDigits(T.clipboardData.getData("text"));
+                    if (!digits.length) return;
+                    T.preventDefault();
+                    fillOtp(digits.length === 6 ? 0 : C, digits);
+                  }}
                   onChange={(T) => {
-                    let F = T.target.value.replace(/[^0-9]/g, ""),
-                      R = [...otp];
-                    if (((R[C] = F), setOtp(R), F && C < 5))
-                      otpRefs.current[C + 1]?.focus();
+                    const F = T.target.value.replace(/[^0-9]/g, "");
+                    if (F.length > 1) {
+                      // Typed over a filled box: keep the new digit. Autofill: spread the code.
+                      if (F.length === 2 && otp[C]) {
+                        const R = [...otp];
+                        R[C] = F[0] === otp[C] ? F[1] : F[0];
+                        setOtp(R);
+                        if (C < 5) otpRefs.current[C + 1]?.focus();
+                      } else fillOtp(F.length >= 6 ? 0 : C, otpDigits(F));
+                      return;
+                    }
+                    const R = [...otp];
+                    R[C] = F;
+                    setOtp(R);
+                    if (F && C < 5) otpRefs.current[C + 1]?.focus();
                   }}
                   onKeyDown={(T) => {
                     if (T.key === "Backspace" && !otp[C] && C > 0)
                       otpRefs.current[C - 1]?.focus();
+                    if (T.key === "Enter") verifyOtp();
                   }}
                   className={`w-full h-14 sm:h-16 text-center text-2xl font-extrabold rounded-2xl border-2 bg-[var(--card)] outline-none ${otpError ? "border-red-500" : "border-[var(--line)] focus:border-[#25D366]"}`}
                   key={C}
@@ -717,9 +1036,9 @@ export default function App({ onReset }) {
             <button
               disabled={!canResend}
               onClick={() => {
-                setResendSeconds(30),
+                (setResendSeconds(30),
                   setCanResend(false),
-                  showToast("Demo code resent: 123456");
+                  showToast("Demo code resent: 123456"));
               }}
               className="w-full mt-3 font-bold py-3 disabled:opacity-50"
             >
@@ -817,12 +1136,76 @@ export default function App({ onReset }) {
             />
             <button
               disabled={!profile.name.trim()}
-              onClick={() => setScreen("app")}
+              onClick={() => {
+                if (!savedState?.signedIn && !newUserTracked.current) {
+                  newUserTracked.current = true;
+                  track("new_user");
+                }
+                setScreen("app");
+              }}
               className="w-full mt-6 bg-[#25D366] text-[#0a1931] font-extrabold py-4 rounded-2xl disabled:opacity-40"
             >
               Done → Enter BBchat
             </button>
           </div>
+        </div>
+      ),
+    });
+  // BB-18: chat lock screen. Nothing of the chats is rendered until the right PIN is entered.
+  if (chatLock && lock && locked)
+    return PageShell({
+      children: (
+        <div className="min-h-[100dvh] bg-[#0a1931] text-white grid place-items-center p-6">
+          <form
+            className="w-full max-w-xs text-center"
+            onSubmit={(e) => {
+              e.preventDefault();
+              unlock();
+            }}
+          >
+            <div className="mx-auto w-fit">
+              <Logo size={64} />
+            </div>
+            <h1 className="font-display text-2xl font-extrabold mt-5">
+              BBchat is locked
+            </h1>
+            <p className="text-white/70 text-sm mt-1">
+              Enter your 4-digit PIN.
+            </p>
+            <input
+              value={pinInput}
+              onChange={(e) => {
+                (setPinInput(e.target.value.replace(/[^0-9]/g, "").slice(0, 4)),
+                  setPinError(""));
+              }}
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              autoFocus
+              aria-label="PIN"
+              placeholder="••••"
+              className={`w-full mt-6 p-4 rounded-2xl text-center tracking-[1em] text-2xl font-extrabold text-[#0a1931] outline-none ${pinError ? "shake" : ""}`}
+            />
+            {pinError && (
+              <p role="alert" className="text-[#f2b705] text-sm font-bold mt-3">
+                {pinError}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={pinInput.length !== 4 || Date.now() < pinWaitUntil}
+              className="w-full mt-5 bg-[#25D366] text-[#0a1931] font-extrabold py-4 rounded-2xl disabled:opacity-40"
+            >
+              Unlock
+            </button>
+            <button
+              type="button"
+              onClick={logOut}
+              className="w-full mt-3 text-sm text-white/70 font-bold py-2"
+            >
+              Forgot PIN? Log out (clears this device)
+            </button>
+          </form>
         </div>
       ),
     });
@@ -899,7 +1282,7 @@ export default function App({ onReset }) {
                     <div className="mx-3 mt-2 bg-[var(--surface)] border border-[var(--line)] rounded-2xl p-2 text-sm pop">
                       <button
                         onClick={() => {
-                          setSheet("profile"), setMenuOpen(false);
+                          (setSheet("profile"), setMenuOpen(false));
                         }}
                         className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[var(--card)]"
                       >
@@ -907,7 +1290,7 @@ export default function App({ onReset }) {
                       </button>
                       <button
                         onClick={() => {
-                          setTab("settings"), setMenuOpen(false);
+                          (setTab("settings"), setMenuOpen(false));
                         }}
                         className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[var(--card)]"
                       >
@@ -961,7 +1344,7 @@ export default function App({ onReset }) {
                                   : "text-[var(--muted)]"
                               }
                             >
-                              {m.time}
+                              {m.at ? formatChatTime(m.at) : m.time}
                             </small>
                           </span>
                           <span className="flex justify-between gap-2 mt-0.5">
@@ -1018,7 +1401,7 @@ export default function App({ onReset }) {
                             : CommunitiesTab({})}
                 </div>
               </div>
-              <nav className="lg:hidden bg-[var(--card)] border-t border-[var(--line)] grid grid-cols-5 py-2 px-1 text-[10px] font-bold">
+              <nav className="lg:hidden bg-[var(--card)] border-t border-[var(--line)] grid grid-cols-5 pt-2 px-1 text-[10px] font-bold safe-bottom-nav">
                 {[
                   ["chats", "Chats", MessageSquareIcon],
                   ["status", "Status", UsersIcon],
@@ -1046,7 +1429,7 @@ export default function App({ onReset }) {
           onClick={() => setShowPlugins(false)}
         >
           <div
-            className="absolute right-0 top-0 h-full w-full max-w-md bg-[var(--card)] p-5 overflow-y-auto pop"
+            className="absolute right-0 top-0 h-full w-full max-w-md bg-[var(--card)] p-5 overflow-y-auto safe-drawer pop"
             onClick={(m) => m.stopPropagation()}
           >
             <div className="flex justify-between items-center">
@@ -1074,11 +1457,11 @@ export default function App({ onReset }) {
                   <span className="font-bold text-sm">{m}</span>
                   <button
                     onClick={() => {
-                      setPlugins({
+                      (setPlugins({
                         ...plugins,
                         [m]: !C,
                       }),
-                        showToast(`${m} ${!C ? "enabled" : "disabled"}`);
+                        showToast(`${m} ${!C ? "enabled" : "disabled"}`));
                     }}
                     className={`w-12 h-7 rounded-full p-1 transition ${C ? "bg-[#25D366]" : "bg-slate-300"}`}
                   >
@@ -1091,7 +1474,7 @@ export default function App({ onReset }) {
             </div>
             <button
               onClick={() => {
-                setSheet("schedule"), setShowPlugins(false);
+                (setSheet("schedule"), setShowPlugins(false));
               }}
               className="w-full mt-4 bg-[#0a1931] text-white py-3 rounded-2xl font-bold"
             >
@@ -1106,7 +1489,7 @@ export default function App({ onReset }) {
           onClick={() => setSheet("")}
         >
           <div
-            className="bg-[var(--card)] w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] p-5 pop"
+            className="bg-[var(--card)] w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] p-5 safe-bottom-sheet pop"
             onClick={(m) => m.stopPropagation()}
           >
             <div className="flex justify-between items-center">
@@ -1131,7 +1514,9 @@ export default function App({ onReset }) {
                                   ? "Add status"
                                   : sheet === "call"
                                     ? "Start a call"
-                                    : "My profile"}
+                                    : sheet === "lock"
+                                      ? "Chat lock"
+                                      : "My profile"}
               </h3>
               <button
                 onClick={() => setSheet("")}
@@ -1155,7 +1540,7 @@ export default function App({ onReset }) {
                     value={m}
                     onChange={(T) => {
                       let F = [...pollOptions];
-                      (F[C] = T.target.value), setPollOptions(F);
+                      ((F[C] = T.target.value), setPollOptions(F));
                     }}
                     className="w-full mt-2 p-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] outline-none"
                     key={C}
@@ -1163,7 +1548,7 @@ export default function App({ onReset }) {
                 ))}
                 <button
                   onClick={() => {
-                    sendMessage(pollQuestion, "poll", {
+                    (sendMessage(pollQuestion, "poll", {
                       poll: {
                         q: pollQuestion,
                         opts: pollOptions.map((m) => ({
@@ -1172,7 +1557,7 @@ export default function App({ onReset }) {
                         })),
                       },
                     }),
-                      setSheet("");
+                      setSheet(""));
                   }}
                   className="w-full mt-4 bg-[#25D366] text-[#0a1931] font-extrabold py-3.5 rounded-2xl"
                 >
@@ -1248,6 +1633,7 @@ export default function App({ onReset }) {
                           return;
                         }
                         setPayStep("done");
+                        track("payment_simulated", { method: payMethod });
                       }}
                       className="w-full mt-4 bg-[#25D366] text-[#0a1931] font-extrabold py-4 rounded-2xl"
                     >
@@ -1273,7 +1659,7 @@ export default function App({ onReset }) {
                     </p>
                     <button
                       onClick={() => {
-                        sendMessage(
+                        (sendMessage(
                           `DEMO payment (no money moved): GH₵ ${payAmount} via ${payMethod}`,
                           "payment",
                           {
@@ -1283,7 +1669,7 @@ export default function App({ onReset }) {
                         ),
                           setSheet(""),
                           setPayStep("form"),
-                          setPayPin("");
+                          setPayPin(""));
                       }}
                       className="w-full mt-5 bg-[#0a1931] text-white py-3.5 rounded-2xl font-bold"
                     >
@@ -1326,11 +1712,11 @@ export default function App({ onReset }) {
                 <div className="grid grid-cols-2 gap-2 mt-4">
                   <button
                     onClick={() => {
-                      sendMessage(
+                      (sendMessage(
                         "\uD83D\uDCCD Location: Katamanso — Apolonia, Tema",
                         "location",
                       ),
-                        setSheet("");
+                        setSheet(""));
                     }}
                     className="bg-[#25D366] text-[#0a1931] font-extrabold py-3 rounded-2xl"
                   >
@@ -1338,11 +1724,11 @@ export default function App({ onReset }) {
                   </button>
                   <button
                     onClick={() => {
-                      sendMessage(
+                      (sendMessage(
                         "\uD83D\uDCCD Live location shared — Katamanso, Tema (1 hour)",
                         "location",
                       ),
-                        setSheet("");
+                        setSheet(""));
                     }}
                     className="bg-[#0a1931] text-white font-bold py-3 rounded-2xl"
                   >
@@ -1356,7 +1742,7 @@ export default function App({ onReset }) {
                 {(sheet === "gif" ? EMOJIS : STICKERS).map((m, C) => (
                   <button
                     onClick={() => {
-                      sendMessage(m, sheet), setSheet("");
+                      (sendMessage(m, sheet), setSheet(""));
                     }}
                     className="aspect-square text-4xl bg-[var(--surface)] rounded-2xl hover:scale-105 transition"
                     key={C}
@@ -1379,54 +1765,75 @@ export default function App({ onReset }) {
                 <div className="grid grid-cols-2 gap-2 mt-3">
                   <input
                     type="date"
+                    aria-label="Date"
                     value={scheduleDate}
+                    min={toDateInput(Date.now())}
                     onChange={(m) => setScheduleDate(m.target.value)}
                     className="p-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)]"
                   />
                   <input
                     type="time"
+                    aria-label="Time"
                     value={scheduleTime}
                     onChange={(m) => setScheduleTime(m.target.value)}
                     className="p-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)]"
                   />
                 </div>
+                <p className="text-xs text-[var(--muted)] mt-2">
+                  {"Sends to "}
+                  <b>{activeChat.name}</b>
+                  {" while BBchat is open on this device."}
+                </p>
                 <button
                   onClick={() => {
-                    setScheduled([
+                    const at = fromInputs(scheduleDate, scheduleTime);
+                    if (!scheduleText.trim())
+                      return showToast("Type a message first");
+                    if (!(at > Date.now()))
+                      return showToast("Pick a time in the future");
+                    (setScheduled([
                       ...scheduled,
                       {
-                        d: scheduleDate,
-                        t: scheduleTime,
+                        id: Date.now(),
+                        at,
                         text: scheduleText,
+                        chatId: activeChat.id,
+                        chatName: activeChat.name,
+                        sent: false,
                       },
                     ]),
                       showToast("Message scheduled"),
-                      setSheet("");
+                      setSheet(""));
                   }}
                   className="w-full mt-4 bg-[#25D366] text-[#0a1931] font-extrabold py-3.5 rounded-2xl"
                 >
                   Schedule message
                 </button>
                 <div className="mt-4 space-y-2">
-                  {scheduled.map((m, C) => (
-                    <div
-                      className="flex justify-between p-3 bg-[var(--surface)] rounded-2xl text-sm"
-                      key={C}
-                    >
-                      <span>
-                        <b>{m.text}</b>
-                        <br />
-                        <small className="text-[var(--muted)]">
-                          {m.d}
-                          {" • "}
-                          {m.t}
-                        </small>
-                      </span>
-                      <span className="text-xs bg-[#e8f6ee] text-[#075E54] h-fit px-2 py-1 rounded-full font-bold">
-                        Scheduled
-                      </span>
-                    </div>
-                  ))}
+                  {[...scheduled]
+                    .sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
+                    .map((m, C) => (
+                      <div
+                        className="flex justify-between gap-2 p-3 bg-[var(--surface)] rounded-2xl text-sm"
+                        key={m.id ?? C}
+                      >
+                        <span>
+                          <b>{m.text}</b>
+                          <br />
+                          <small className="text-[var(--muted)]">
+                            {m.chatName ? `To ${m.chatName} • ` : ""}
+                            {m.at
+                              ? `${dayLabel(m.at)} • ${clock(m.at)}`
+                              : `${m.d} • ${m.t}`}
+                          </small>
+                        </span>
+                        <span
+                          className={`text-xs h-fit px-2 py-1 rounded-full font-bold whitespace-nowrap ${m.sent ? "bg-[var(--card)] text-[var(--muted)]" : "bg-[#e8f6ee] text-[#075E54]"}`}
+                        >
+                          {m.sent ? "Sent ✓" : "Scheduled"}
+                        </span>
+                      </div>
+                    ))}
                 </div>
               </div>
             )}
@@ -1452,7 +1859,7 @@ export default function App({ onReset }) {
                 </p>
                 <button
                   onClick={() => {
-                    setBoard(Array(9).fill("")), setGameResult("");
+                    (setBoard(Array(9).fill("")), setGameResult(""));
                   }}
                   className="w-full mt-3 bg-[#0a1931] text-white py-3 rounded-2xl font-bold"
                 >
@@ -1460,11 +1867,11 @@ export default function App({ onReset }) {
                 </button>
                 <button
                   onClick={() => {
-                    sendMessage(
+                    (sendMessage(
                       "\uD83C\uDFAE I just played Tic Tac Toe on BBchat!",
                       "game",
                     ),
-                      setSheet("");
+                      setSheet(""));
                   }}
                   className="w-full mt-2 border border-[var(--line)] py-3 rounded-2xl font-bold"
                 >
@@ -1504,11 +1911,11 @@ export default function App({ onReset }) {
                 </div>
                 <button
                   onClick={() => {
-                    sendMessage(
+                    (sendMessage(
                       `\uD83C\uDF0D ${translatePhrase} → ${TRANSLATIONS[translateLang]?.[translatePhrase] || translateLang}`,
                       "translate",
                     ),
-                      setSheet("");
+                      setSheet(""));
                   }}
                   className="w-full mt-4 bg-[#25D366] text-[#0a1931] font-extrabold py-3.5 rounded-2xl"
                 >
@@ -1526,7 +1933,7 @@ export default function App({ onReset }) {
                 />
                 <button
                   onClick={() => {
-                    showToast("Status added"), setSheet(""), setTab("status");
+                    (showToast("Status added"), setSheet(""), setTab("status"));
                   }}
                   className="w-full mt-3 bg-[#25D366] text-[#0a1931] font-extrabold py-3.5 rounded-2xl"
                 >
@@ -1549,10 +1956,82 @@ export default function App({ onReset }) {
                 </h4>
                 <p className="text-sm text-[var(--muted)]">{profile.about}</p>
                 <p className="text-sm mt-2 font-bold">
-                  {country.c} {phone}
-                  {" • Tema, Ghana"}
+                  {profile.phone ? `${profile.phone} • ` : ""}
+                  {"Tema, Ghana"}
                 </p>
               </div>
+            )}
+            {sheet === "lock" && (
+              <form
+                className="mt-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  chatLock ? turnOffLock() : turnOnLock();
+                }}
+              >
+                <p className="text-sm text-[var(--muted)]">
+                  {chatLock
+                    ? "Chat lock is on. BBchat asks for your PIN when it opens and after a minute in the background."
+                    : "Choose a 4-digit PIN. BBchat will ask for it when it opens and after a minute in the background. If you forget it, log out (this clears the chats on this device)."}
+                </p>
+                <input
+                  value={pinInput}
+                  onChange={(e) => {
+                    (setPinInput(
+                      e.target.value.replace(/[^0-9]/g, "").slice(0, 4),
+                    ),
+                      setPinError(""));
+                  }}
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-label={chatLock ? "Current PIN" : "New PIN"}
+                  placeholder={chatLock ? "Current PIN" : "New PIN"}
+                  className="w-full mt-4 p-4 rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-center tracking-[0.5em] font-extrabold outline-none"
+                />
+                {!chatLock && (
+                  <input
+                    value={pinInput2}
+                    onChange={(e) => {
+                      (setPinInput2(
+                        e.target.value.replace(/[^0-9]/g, "").slice(0, 4),
+                      ),
+                        setPinError(""));
+                    }}
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    aria-label="Repeat PIN"
+                    placeholder="Repeat PIN"
+                    className="w-full mt-2 p-4 rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-center tracking-[0.5em] font-extrabold outline-none"
+                  />
+                )}
+                {pinError && (
+                  <p
+                    role="alert"
+                    className="text-red-500 text-sm font-bold mt-2"
+                  >
+                    {pinError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  className="w-full mt-4 bg-[#25D366] text-[#0a1931] font-extrabold py-3.5 rounded-2xl"
+                >
+                  {chatLock ? "Turn off chat lock" : "Turn on chat lock"}
+                </button>
+                {chatLock && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      (setSheet(""), setPinInput(""), setLocked(true));
+                    }}
+                    className="w-full mt-2 bg-[#0a1931] text-white py-3.5 rounded-2xl font-bold"
+                  >
+                    Lock now
+                  </button>
+                )}
+              </form>
             )}
             {sheet === "call" && (
               <div className="mt-4 text-center">
@@ -1565,9 +2044,9 @@ export default function App({ onReset }) {
                 </p>
                 <button
                   onClick={() => {
-                    setActiveCall(activeChat.name),
+                    (setActiveCall(activeChat.name),
                       setSheet(""),
-                      showToast(`Calling ${activeChat.name}…`);
+                      showToast(`Calling ${activeChat.name}…`));
                   }}
                   className="w-full mt-5 bg-[#25D366] text-[#0a1931] font-extrabold py-3.5 rounded-2xl"
                 >
@@ -1587,7 +2066,7 @@ export default function App({ onReset }) {
           </span>
           <button
             onClick={() => {
-              setActiveCall(""), showToast("Call ended");
+              (setActiveCall(""), showToast("Call ended"));
             }}
             className="bg-red-500 px-3 py-1.5 rounded-full text-xs font-bold"
           >
@@ -1604,14 +2083,39 @@ export default function App({ onReset }) {
   );
   function PageShell({ children: children }) {
     return (
-      <div
-        className="min-h-[100dvh] bg-[var(--surface)] overflow-x-clip"
-        style={{
-          paddingTop: "var(--safe-area-inset-top)",
-          boxSizing: "border-box",
-        }}
-      >
+      <div className="min-h-[100dvh] bg-[var(--surface)] overflow-x-clip safe-top">
         {children}
+        {analyticsAvailable() && consent === null && (
+          // BB-15: ask before any analytics is loaded.
+          <div
+            role="dialog"
+            aria-label="Usage statistics"
+            className="fixed inset-x-0 bottom-0 z-[70] p-3 safe-bottom-nav"
+          >
+            <div className="max-w-xl mx-auto bg-[#0a1931] text-white rounded-3xl p-4 shadow-2xl pop">
+              <p className="text-sm">
+                <b>Help us improve BBchat?</b>
+                {
+                  " With your OK, Google Analytics counts which screens and features are used. It never sees your messages, name or phone number. You can change this any time in Settings."
+                }
+              </p>
+              <div className="grid grid-cols-2 gap-2 mt-3">
+                <button
+                  onClick={() => chooseConsent("denied")}
+                  className="py-2.5 rounded-2xl font-bold bg-white/10"
+                >
+                  No thanks
+                </button>
+                <button
+                  onClick={() => chooseConsent("granted")}
+                  className="py-2.5 rounded-2xl font-extrabold bg-[#25D366] text-[#0a1931]"
+                >
+                  Allow
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -1639,7 +2143,7 @@ export default function App({ onReset }) {
             <span className="text-xs text-[#128C7E]">
               {activeChat.online
                 ? "Online"
-                : `Last seen ${activeChat.time} • Tap for profile`}
+                : `Last seen ${activeChat.at ? formatChatTime(activeChat.at) : activeChat.time} • Tap for profile`}
             </span>
           </button>
           <div className="flex gap-0.5">
@@ -1723,91 +2227,112 @@ export default function App({ onReset }) {
               zIndex: 1,
             }}
           >
-            <div className="text-center my-2">
-              <span className="bg-[var(--card)] shadow text-[11px] px-3 py-1 rounded-full font-bold">
-                TODAY
-              </span>
-            </div>
-            {activeChat.messages.map((C) => (
-              <div
-                className={`flex mb-2 ${C.from === "me" ? "justify-end" : "justify-start"}`}
-                key={C.id}
-              >
-                <div
-                  className={`max-w-[84%] sm:max-w-[68%] px-3.5 py-2.5 rounded-2xl shadow-sm text-sm leading-relaxed ${C.from === "me" ? "bg-[#d9fdd3] dark:bg-[#005c4b] rounded-tr-sm" : "bg-white dark:bg-[#202c33] rounded-tl-sm"}`}
-                >
-                  {C.kind === "poll" && C.poll ? (
-                    <div>
-                      <b>
-                        {"\uD83D\uDCCA "}
-                        {C.poll.q}
-                      </b>
-                      {C.poll.opts.map((T, F) => {
-                        let R =
-                          C.poll.opts.reduce((ne, ie) => ne + ie.votes, 0) || 1;
-                        return (
-                          <button
-                            onClick={() => votePoll(C.id, F)}
-                            className="block w-full text-left mt-2"
-                            key={F}
-                          >
-                            <span className="flex justify-between text-xs font-bold">
-                              <span>{T.label}</span>
-                              <span>{Math.round((T.votes / R) * 100)}%</span>
-                            </span>
-                            <span className="block h-2 bg-black/10 rounded-full mt-1 overflow-hidden">
-                              <span
-                                className="block h-full bg-[#25D366]"
-                                style={{
-                                  width: `${(T.votes / R) * 100}%`,
-                                }}
-                              />
-                            </span>
-                          </button>
-                        );
-                      })}
-                      <small className="text-[var(--muted)]">
-                        Tap an option to vote
-                      </small>
-                    </div>
-                  ) : C.kind === "payment" ? (
-                    <div className="flex gap-3 items-center">
-                      <span className="w-10 h-10 bg-[#25D366] rounded-full grid place-items-center">
-                        💸
-                      </span>
-                      <span>
-                        <b>
-                          {"DEMO • GH₵ "}
-                          {C.amount}
-                          {" (not real)"}
-                        </b>
-                        <br />
-                        <small>
-                          {C.method}
-                          {" • demo receipt, no money moved"}
-                        </small>
+            {activeChat.messages.map((C, i, all) => {
+              // BB-19: a divider each time the day changes ("Today", "Yesterday", "Monday", …).
+              const label = C.at ? dayLabel(C.at) : "Today";
+              const prev =
+                i > 0
+                  ? all[i - 1].at
+                    ? dayLabel(all[i - 1].at)
+                    : "Today"
+                  : null;
+              return (
+                <Fragment key={C.id}>
+                  {label !== prev && (
+                    <div className="text-center my-2">
+                      <span className="bg-[var(--card)] shadow text-[11px] px-3 py-1 rounded-full font-bold uppercase">
+                        {label}
                       </span>
                     </div>
-                  ) : (
-                    <span
-                      className={
-                        C.kind === "gif" || C.kind === "sticker"
-                          ? "text-4xl"
-                          : ""
-                      }
-                    >
-                      {C.text}
-                    </span>
                   )}
-                  <span className="flex justify-end items-center gap-1 mt-1 text-[10px] text-[var(--muted)]">
-                    {C.time}{" "}
-                    {C.from === "me" && (
-                      <CheckCheckIcon size={14} className="text-[#53bdeb]" />
-                    )}
-                  </span>
-                </div>
-              </div>
-            ))}
+                  <div
+                    className={`flex mb-2 ${C.from === "me" ? "justify-end" : "justify-start"}`}
+                  >
+                    <div
+                      className={`max-w-[84%] sm:max-w-[68%] px-3.5 py-2.5 rounded-2xl shadow-sm text-sm leading-relaxed ${C.from === "me" ? "bg-[#d9fdd3] dark:bg-[#005c4b] rounded-tr-sm" : "bg-white dark:bg-[#202c33] rounded-tl-sm"}`}
+                    >
+                      {C.kind === "poll" && C.poll ? (
+                        <div>
+                          <b>
+                            {"\uD83D\uDCCA "}
+                            {C.poll.q}
+                          </b>
+                          {C.poll.opts.map((T, F) => {
+                            let R =
+                              C.poll.opts.reduce(
+                                (ne, ie) => ne + ie.votes,
+                                0,
+                              ) || 1;
+                            return (
+                              <button
+                                onClick={() => votePoll(C.id, F)}
+                                className="block w-full text-left mt-2"
+                                key={F}
+                              >
+                                <span className="flex justify-between text-xs font-bold">
+                                  <span>{T.label}</span>
+                                  <span>
+                                    {Math.round((T.votes / R) * 100)}%
+                                  </span>
+                                </span>
+                                <span className="block h-2 bg-black/10 rounded-full mt-1 overflow-hidden">
+                                  <span
+                                    className="block h-full bg-[#25D366]"
+                                    style={{
+                                      width: `${(T.votes / R) * 100}%`,
+                                    }}
+                                  />
+                                </span>
+                              </button>
+                            );
+                          })}
+                          <small className="text-[var(--muted)]">
+                            Tap an option to vote
+                          </small>
+                        </div>
+                      ) : C.kind === "payment" ? (
+                        <div className="flex gap-3 items-center">
+                          <span className="w-10 h-10 bg-[#25D366] rounded-full grid place-items-center">
+                            💸
+                          </span>
+                          <span>
+                            <b>
+                              {"DEMO • GH₵ "}
+                              {C.amount}
+                              {" (not real)"}
+                            </b>
+                            <br />
+                            <small>
+                              {C.method}
+                              {" • demo receipt, no money moved"}
+                            </small>
+                          </span>
+                        </div>
+                      ) : (
+                        <span
+                          className={
+                            C.kind === "gif" || C.kind === "sticker"
+                              ? "text-4xl"
+                              : ""
+                          }
+                        >
+                          {C.text}
+                        </span>
+                      )}
+                      <span className="flex justify-end items-center gap-1 mt-1 text-[10px] text-[var(--muted)]">
+                        {C.at ? clock(C.at) : C.time}{" "}
+                        {C.from === "me" && (
+                          <CheckCheckIcon
+                            size={14}
+                            className="text-[#53bdeb]"
+                          />
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                </Fragment>
+              );
+            })}
             {isTyping && (
               <div className="flex">
                 <div className="bg-white dark:bg-[#202c33] px-3 py-2 rounded-2xl rounded-tl-sm typing flex gap-1">
@@ -1868,8 +2393,8 @@ export default function App({ onReset }) {
                     else if (F === "gif") setSheet("gif");
                     else if (F === "pay") setSheet("pay");
                     else
-                      sendMessage(`\uD83D\uDCCE ${C} shared`),
-                        showToast(`${C} shared in chat`);
+                      (sendMessage(`\uD83D\uDCCE ${C} shared`),
+                        showToast(`${C} shared in chat`));
                     setShowAttach(false);
                   }}
                   className="flex flex-col items-center gap-1 text-[11px] font-bold py-2"
@@ -2017,7 +2542,7 @@ export default function App({ onReset }) {
           ].map((m, C) => (
             <button
               onClick={() => {
-                setSheet("status"), showToast(`Viewing ${m.n} status`);
+                (setSheet("status"), showToast(`Viewing ${m.n} status`));
               }}
               className="shrink-0 text-center"
               key={m.n}
@@ -2073,28 +2598,7 @@ export default function App({ onReset }) {
         <h2 className="font-display text-3xl font-extrabold">Calls</h2>
         <p className="text-sm text-[var(--muted)]">Recent BBchat calls.</p>
         <div className="mt-5 space-y-2">
-          {[
-            {
-              n: "Ama Mensah",
-              t: "Missed • 09:12",
-              miss: true,
-            },
-            {
-              n: "Kwame Asante",
-              t: "Outgoing • Yesterday",
-              miss: false,
-            },
-            {
-              n: "Mum",
-              t: "Incoming • Yesterday",
-              miss: false,
-            },
-            {
-              n: "Yaw Boateng",
-              t: "Missed • Monday",
-              miss: true,
-            },
-          ].map((C, T) => (
+          {makeSeedCalls().map((C, T) => (
             <div
               className="bg-[var(--card)] border border-[var(--line)] rounded-3xl p-4 flex items-center gap-3"
               key={T}
@@ -2109,12 +2613,14 @@ export default function App({ onReset }) {
                     C.miss ? "text-red-500 font-bold" : "text-[var(--muted)]"
                   }
                 >
-                  {C.t}
+                  {C.kind}
+                  {" • "}
+                  {formatChatTime(C.at)}
                 </small>
               </div>
               <button
                 onClick={() => {
-                  setActiveCall(C.n), showToast(`Calling ${C.n}…`);
+                  (setActiveCall(C.n), showToast(`Calling ${C.n}…`));
                 }}
                 className="bg-[#25D366] text-[#0a1931] px-3 py-2 rounded-full text-xs font-bold"
               >
@@ -2264,28 +2770,45 @@ export default function App({ onReset }) {
             {
               icon: BellIcon,
               label: "Notifications",
-              desc: notifications ? "On" : "Off",
-              fn: () => {
-                setNotifications(!notifications),
-                  showToast(`Notifications ${!notifications ? "on" : "off"}`);
-              },
+              desc:
+                notifPerm === "unsupported"
+                  ? "Not supported in this browser"
+                  : notifPerm === "denied"
+                    ? "Blocked • allow them in your browser’s site settings"
+                    : notificationsOn
+                      ? "On • new messages while BBchat is in the background"
+                      : "Off",
+              fn: toggleNotifications,
             },
             {
               icon: ShieldIcon,
-              label: "Privacy • Disappearing & Lock Chat",
-              desc: chatLock ? "Chat lock on" : "Chat lock off",
-              fn: () => {
-                setChatLock(!chatLock),
-                  showToast(`Chat lock ${!chatLock ? "enabled" : "disabled"}`);
-              },
+              label: "Privacy • Chat lock",
+              desc: chatLock ? "On • PIN needed to open BBchat" : "Off",
+              fn: openLockSheet,
             },
+            ...(analyticsAvailable()
+              ? [
+                  {
+                    icon: ChartColumnIcon,
+                    label: "Privacy • Usage statistics",
+                    desc:
+                      consent === "granted"
+                        ? "On • Google Analytics counts screens and features, never messages"
+                        : "Off",
+                    fn: () =>
+                      chooseConsent(
+                        consent === "granted" ? "denied" : "granted",
+                      ),
+                  },
+                ]
+              : []),
             {
               icon: SparklesIcon,
               label: "Theme",
               desc: darkMode ? "Dark" : "Light",
               fn: () => {
-                setDarkMode(!darkMode),
-                  showToast(darkMode ? "Light theme" : "Dark theme");
+                (setDarkMode(!darkMode),
+                  showToast(darkMode ? "Light theme" : "Dark theme"));
               },
             },
             {
@@ -2314,7 +2837,7 @@ export default function App({ onReset }) {
           {["Classic", "Green", "Dark"].map((m) => (
             <button
               onClick={() => {
-                setWallpaper(m), showToast(`${m} wallpaper selected`);
+                (setWallpaper(m), showToast(`${m} wallpaper selected`));
               }}
               className={`py-4 rounded-2xl border-2 font-bold text-sm ${wallpaper === m ? "border-[#25D366]" : "border-[var(--line)]"} ${m === "Green" ? "bg-[#d9ead9] text-[#0a1931]" : m === "Dark" ? "bg-[#111b21] text-white" : "bg-[#efeae2] text-[#0a1931]"}`}
               key={m}

@@ -3,8 +3,13 @@
 // - Built files in /assets/ (JS, CSS, fonts, images) have content hashes in their names, so they are cached.
 // Bump CACHE when this file's logic changes; old caches are deleted on activate.
 
-const CACHE = "bbchat-v2";
-const SHELL = ["/", "/manifest.webmanifest", "/favicon.ico", "/icons/icon-192.png"];
+const CACHE = "bbchat-v3";
+const SHELL = [
+  "/",
+  "/manifest.webmanifest",
+  "/favicon.ico",
+  "/icons/icon-192.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -13,7 +18,9 @@ self.addEventListener("install", (event) => {
       await cache.addAll(SHELL);
       // Also cache the JS/CSS the current page needs (their hashed names are in index.html).
       const html = await (await fetch("/", { cache: "no-store" })).text();
-      const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
+      const assets = [
+        ...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g),
+      ].map((m) => m[1]);
       await cache.addAll(assets);
       await self.skipWaiting();
     })(),
@@ -23,7 +30,8 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
-      for (const key of await caches.keys()) if (key !== CACHE) await caches.delete(key);
+      for (const key of await caches.keys())
+        if (key !== CACHE) await caches.delete(key);
       await self.clients.claim();
     })(),
   );
@@ -61,6 +69,24 @@ self.addEventListener("fetch", (event) => {
         .catch(() => cached);
       // hashed assets never change: cache first; everything else: cached copy now, refresh in background
       return cached || network;
+    })(),
+  );
+});
+
+// BB-18: tapping a BBchat notification brings the open app to the front (or opens it).
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      const open = windows.find(
+        (w) => new URL(w.url).origin === self.location.origin,
+      );
+      if (open) return open.focus();
+      return self.clients.openWindow("/");
     })(),
   );
 });

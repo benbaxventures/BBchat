@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
+import { initAnalytics } from "./analytics.js";
 // BB-13: self-hosted variable fonts (same typefaces the app always used), no Google Fonts request.
 import "@fontsource-variable/sora";
 import "@fontsource-variable/plus-jakarta-sans";
@@ -17,6 +18,9 @@ createRoot(document.getElementById("root")).render(
     <Root />
   </React.StrictMode>,
 );
+
+// BB-15: resume analytics only if the visitor allowed it on an earlier visit (and an ID is set).
+initAnalytics();
 
 // BB-08: offline support and "install app" need a service worker (production builds only).
 if (import.meta.env.PROD && "serviceWorker" in navigator) {

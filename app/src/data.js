@@ -1,29 +1,28 @@
 // Demo data and helpers. Everything here is sample content; nothing is fetched from a server.
+import { MINUTE, atClock } from "./time.js";
 
-export const nowTime = () =>
-  new Date().toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
+// BB-19: seed messages carry `before` (minutes before the chat's latest message) and each chat
+// carries `when`: minutes ago (a number) for today, or [days back, "HH:MM"] for earlier days.
+// makeSeedChats() turns these into real timestamps (`at`) when a new visitor starts, so the
+// sample chats always read "today", "yesterday", "Mon" and so on, never a fixed old date.
 export const seedThread = (e, n) => [
   {
     id: 1,
     from: "them",
     text: e,
-    time: "09:12",
+    before: 12,
   },
   {
     id: 2,
     from: "me",
     text: n,
-    time: "09:18",
+    before: 6,
   },
   {
     id: 3,
     from: "them",
     text: "Perfect — let’s keep it on BBchat. I’ll send the update shortly.",
-    time: "09:24",
+    before: 0,
   },
 ];
 
@@ -34,7 +33,7 @@ export const SEED_CHATS = [
     initials: "BF",
     color: "#0a1931",
     last: "Ama: Sunday setup is confirmed",
-    time: "09:24",
+    when: 12,
     unread: 3,
     online: true,
     fav: true,
@@ -50,7 +49,7 @@ export const SEED_CHATS = [
     initials: "VG",
     color: "#075E54",
     last: "New listing is ready for review",
-    time: "08:57",
+    when: 39,
     unread: 2,
     online: true,
     fav: true,
@@ -66,7 +65,7 @@ export const SEED_CHATS = [
     initials: "AM",
     color: "#d97706",
     last: "See you in Katamanso",
-    time: "08:41",
+    when: 55,
     unread: 0,
     online: true,
     fav: true,
@@ -82,7 +81,7 @@ export const SEED_CHATS = [
     initials: "KA",
     color: "#128C7E",
     last: "The invoice looks good",
-    time: "Yesterday",
+    when: [1, "17:45"],
     unread: 1,
     online: false,
     fav: false,
@@ -98,7 +97,7 @@ export const SEED_CHATS = [
     initials: "WA",
     color: "#f2b705",
     last: "Demo: you received GH₵ 250.00",
-    time: "Yesterday",
+    when: [1, "16:20"],
     unread: 0,
     online: false,
     fav: false,
@@ -108,7 +107,7 @@ export const SEED_CHATS = [
         id: 1,
         from: "them",
         text: "Demo alert: you received GH₵ 250.00 from Kwame Asante. No real money moved.",
-        time: "07:20",
+        before: 0,
       },
     ],
   },
@@ -118,7 +117,7 @@ export const SEED_CHATS = [
     initials: "CD",
     color: "#f0b90b",
     last: "Your USDT order is complete",
-    time: "Yesterday",
+    when: [1, "11:05"],
     unread: 0,
     online: true,
     fav: false,
@@ -134,7 +133,7 @@ export const SEED_CHATS = [
     initials: "YB",
     color: "#7c3aed",
     last: "Call me after the meeting",
-    time: "Mon",
+    when: [2, "15:30"],
     unread: 0,
     online: false,
     fav: false,
@@ -147,7 +146,7 @@ export const SEED_CHATS = [
     initials: "AF",
     color: "#db2777",
     last: "Photos are ready ✨",
-    time: "Mon",
+    when: [2, "10:10"],
     unread: 5,
     online: true,
     fav: true,
@@ -163,7 +162,7 @@ export const SEED_CHATS = [
     initials: "TT",
     color: "#0891b2",
     last: "Market opens at 7am",
-    time: "Sun",
+    when: [3, "19:00"],
     unread: 0,
     online: false,
     fav: false,
@@ -179,7 +178,7 @@ export const SEED_CHATS = [
     initials: "BS",
     color: "#0a1931",
     last: "Search update: 3 new leads",
-    time: "Sun",
+    when: [3, "14:20"],
     unread: 0,
     online: true,
     fav: false,
@@ -195,7 +194,7 @@ export const SEED_CHATS = [
     initials: "MU",
     color: "#e11d48",
     last: "God bless you ❤️",
-    time: "Sat",
+    when: [4, "20:15"],
     unread: 0,
     online: true,
     fav: true,
@@ -211,7 +210,7 @@ export const SEED_CHATS = [
     initials: "DA",
     color: "#334155",
     last: "Well done, keep going",
-    time: "Sat",
+    when: [4, "09:40"],
     unread: 0,
     online: false,
     fav: false,
@@ -222,6 +221,41 @@ export const SEED_CHATS = [
     ),
   },
 ];
+
+export function makeSeedChats(now = Date.now()) {
+  return SEED_CHATS.map(({ when, messages, ...chat }) => {
+    const at =
+      typeof when === "number"
+        ? now - when * MINUTE
+        : atClock(when[0], when[1], now);
+    return {
+      ...chat,
+      at,
+      messages: messages.map(({ before = 0, ...m }) => ({
+        ...m,
+        at: at - before * MINUTE,
+      })),
+    };
+  });
+}
+
+// Calls tab samples (BB-19: times relative to now, like the chats).
+export const SEED_CALLS = [
+  { n: "Ama Mensah", kind: "Missed", when: 48, miss: true },
+  { n: "Kwame Asante", kind: "Outgoing", when: [1, "18:05"], miss: false },
+  { n: "Mum", kind: "Incoming", when: [1, "08:30"], miss: false },
+  { n: "Yaw Boateng", kind: "Missed", when: [3, "12:15"], miss: true },
+];
+
+export function makeSeedCalls(now = Date.now()) {
+  return SEED_CALLS.map(({ when, ...c }) => ({
+    ...c,
+    at:
+      typeof when === "number"
+        ? now - when * MINUTE
+        : atClock(when[0], when[1], now),
+  }));
+}
 
 export const COUNTRIES = [
   {
