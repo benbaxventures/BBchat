@@ -4,7 +4,7 @@ BBchat is a chat app demo for BENBAX (Katamanso / Apolonia / Tema, Ghana). It ha
 
 > ⚠️ **Status: front-end demo, not a live messaging service.**
 > There is **no backend**. Messages are not sent to anyone, and nothing is encrypted or paid. In this demo, chats and settings are **saved on your own device** (BB-07) and stay there until you log out.
-> Fixed so far: BB-01 to BB-14 (see [ISSUES.md](ISSUES.md)). The plan to a real product is in [SYSTEM-DESIGN.md](SYSTEM-DESIGN.md).
+> All 20 review issues are fixed: BB-01 to BB-20 (see [ISSUES.md](ISSUES.md)). The plan to a real product is in [SYSTEM-DESIGN.md](SYSTEM-DESIGN.md).
 
 ---
 
@@ -32,7 +32,12 @@ BBchat/
 │   │   ├── main.jsx           entry: fonts, <App/>, service-worker registration
 │   │   ├── App.jsx            all screens and state
 │   │   ├── storage.js         save / load / clear on this device (BB-07)
-│   │   ├── data.js            sample chats, countries, replies, emojis, translations
+│   │   ├── data.js            sample chats and calls (dated from "now"), countries, replies
+│   │   ├── phone.js           phone numbers → +233… (E.164) (BB-17)
+│   │   ├── time.js            "Today", "Yesterday", scheduler times (BB-19)
+│   │   ├── notify.js          browser notifications (BB-18)
+│   │   ├── lock.js            chat-lock PIN, stored only as a salted hash (BB-18)
+│   │   ├── analytics.js       Google Analytics, only with consent (BB-15)
 │   │   ├── icons.jsx          35 Lucide icons
 │   │   ├── index.css          Tailwind, theme colours, animations
 │   │   └── assets/            logos (288 px WebP used in the app; 500 px PNG master)
@@ -42,11 +47,15 @@ BBchat/
 │   │   ├── icons/                 192, 512, maskable, apple-touch, favicon-32
 │   │   ├── favicon.ico
 │   │   └── og-image.png           link-preview image, 1200×630 (BB-09)
+│   ├── tests/
+│   │   ├── unit/              phone, dates, chat lock (node --test)
+│   │   └── e2e/               browser smoke tests on phone + desktop (Playwright)
 │   ├── index.html             page title, description, sharing tags (BB-09)
 │   ├── vite.config.js         build → app/dist/
+│   ├── eslint.config.js · .prettierrc.json · playwright.config.js   (BB-20)
 │   └── package.json
 ├── vercel.json                hosting (the only host: BB-12)
-├── .github/workflows/ci.yml   checks on every push (builds, publishes nothing)
+├── .github/workflows/ci.yml   checks on every push: lint, format, tests, build (publishes nothing)
 ├── docs/                      architecture diagram
 ├── proof/                     before/after proof reports for management
 ├── README.md · ISSUES.md · SYSTEM-DESIGN.md
@@ -84,7 +93,7 @@ Legend: ✅ works · 🟡 simulated (demo only) · ❌ not working
 | Area | Status | Notes |
 |---|---|---|
 | Typing in every field | ✅ | BB-01 |
-| Sign-in | 🟡 | Fixed code `123456`, no SMS. Paste and autofill: BB-17 |
+| Sign-in | 🟡 | Fixed code `123456`, no SMS. Code paste + SMS autofill, numbers normalised to +233… (BB-17) |
 | Chats, search, filters | ✅ | |
 | Send message + reply | 🟡 | Canned reply, not a real person |
 | Saved after reload, cleared on log out | ✅ | BB-07 |
@@ -95,8 +104,11 @@ Legend: ✅ works · 🟡 simulated (demo only) · ❌ not working
 | Calls | 🟡 | "On call" pill only |
 | Status, Channels, Communities, polls, games, translate, scheduler | 🟡 | Local demo only |
 | Theme (Light / Dark), Wallpaper | ✅ | BB-04 |
-| Notifications, Chat lock toggles | ❌ | Label only (BB-18) |
-| Analytics | ❌ | Not installed (BB-15) |
+| Notifications | ✅ | Asks the browser; replies in the background show a notification (BB-18) |
+| Chat lock | ✅ | 4-digit PIN when the app opens and after 1 min in the background (BB-18) |
+| Scheduler | ✅ | Starts at now + 1 h; sends while the app is open (BB-19) |
+| Dates and times | ✅ | "Today", "Yesterday", weekday, from the real date (BB-19) |
+| Analytics | ✅ | Off until a GA4 ID is set; then only after the visitor taps Allow (BB-15) |
 
 ---
 
@@ -105,15 +117,15 @@ Legend: ✅ works · 🟡 simulated (demo only) · ❌ not working
 | Step | Value |
 |---|---|
 | Country | any (Ghana +233 is the default) |
-| Phone | any number with **9 or more digits** |
-| Code | `123456` (type it; focus moves box to box) |
+| Phone | a valid number for the country, e.g. Ghana `024 123 4567` (the leading 0 is dropped: **+233 24 123 4567**) |
+| Code | `123456` (type or paste it; focus moves box to box) |
 | Payment PIN | `1234` (demo) |
 
 ---
 
 ## 5. Running locally
 
-Requirements: Node.js 20+ (CI uses Node 20; developed on Node 24) and a modern browser. No internet connection is needed for fonts; they are bundled.
+Requirements: Node.js 22+ (CI uses Node 22) and a modern browser. No internet connection is needed for fonts; they are bundled.
 
 ```bash
 cd app
@@ -134,6 +146,11 @@ Open the URL Vite prints (usually http://localhost:5173). Edits reload instantly
 | `npm run dev` | Development server with live reload |
 | `npm run build` | Production build to `app/dist/` |
 | `npm run preview` | Serves `app/dist/` locally (test offline and install here) |
+| `npm run lint` | ESLint, no warnings allowed (BB-20) |
+| `npm run format` / `format:check` | Prettier: fix / check code style |
+| `npm run test:unit` | Unit tests (phone numbers, dates, chat lock), a few seconds |
+| `npm run test:e2e` | Browser smoke tests on phone and desktop sizes; builds first. One-off setup: `npx playwright install chromium` |
+| `npm run check` | Lint + format + unit tests + build: run before pushing |
 
 ---
 
@@ -143,7 +160,8 @@ Vercel is the **only** hosting setup (BB-12). It builds the app from source on e
 
 1. In Vercel, **import** the GitHub repository. Leave the settings empty; `vercel.json` provides them (install `npm ci --prefix app`, build `npm run build --prefix app`, output `app/dist`).
 2. Choose the **production branch** (`main`). Other branches and pull requests get preview links automatically.
-3. Add the domain `bbchat.benbaxco.com`, then create a DNS record `CNAME bbchat → cname.vercel-dns.com` at your DNS provider (Cloudflare: proxy **DNS only** while the certificate is issued).
+3. Optional, analytics (BB-15): in **Settings → Environment Variables** add `VITE_GA_MEASUREMENT_ID` = your GA4 Measurement ID (`G-…`), then redeploy. Without it, no analytics code runs and no consent banner shows.
+4. Add the domain `bbchat.benbaxco.com`, then create a DNS record `CNAME bbchat → cname.vercel-dns.com` at your DNS provider (Cloudflare: proxy **DNS only** while the certificate is issued).
 
 Only `app/dist` is published. `proof/`, `docs/` and the markdown files are **never** served.
 
@@ -153,6 +171,7 @@ Only `app/dist` is published. `proof/`, `docs/` and the markdown files are **nev
 
 - [x] BB-01 to BB-06 fixed (typing, source, naming, theme, claims, payments)
 - [x] BB-07 to BB-14 fixed (saving, install/offline, metadata, no fake dashboard, cleanup, one host, size, docs)
+- [x] BB-15 to BB-20 fixed (consent-based analytics, safe areas, code paste + phone numbers, notifications + chat lock, real dates, lint + tests in CI)
 - [x] Only the app is published (`outputDirectory: app/dist`)
 - [ ] Vercel project created and domain connected (needs BENBAX's Vercel and DNS access)
 
@@ -164,9 +183,9 @@ Only `app/dist` is published. `proof/`, `docs/` and the markdown files are **nev
 
 **[app/public/manifest.webmanifest](app/public/manifest.webmanifest)**: name "BBchat by BENBAX", `start_url` and `scope` `/`, standalone display, theme `#075E54`, 192, 512 and maskable 512 icons.
 
-**[app/public/sw.js](app/public/sw.js)**: cache `bbchat-v2`. On install it caches the app shell plus the current JS and CSS. Pages are network-first (fresh when online, cached when offline); same-origin files are cache-first. Old caches are deleted on activate. **Change the `CACHE` name whenever `sw.js` itself changes.**
+**[app/public/sw.js](app/public/sw.js)**: cache `bbchat-v3`. On install it caches the app shell plus the current JS and CSS. Pages are network-first (fresh when online, cached when offline); same-origin files are cache-first. Old caches are deleted on activate. Tapping a notification focuses or opens the app (BB-18). **Change the `CACHE` name whenever `sw.js` itself changes.**
 
-**[.github/workflows/ci.yml](.github/workflows/ci.yml)**: on every push and pull request it runs `npm ci`, `npm audit --omit=dev`, `npm run build`, and checks that the title, manifest and service worker are in the build. It deploys nothing.
+**[.github/workflows/ci.yml](.github/workflows/ci.yml)**: on every push and pull request it runs `npm ci`, `npm audit --omit=dev`, lint, the format check, unit tests, `npm run build`, checks the build output, then the Playwright smoke tests (the report is kept when one fails). It deploys nothing.
 
 ---
 

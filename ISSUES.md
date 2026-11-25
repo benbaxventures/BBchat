@@ -36,12 +36,12 @@ Status: `[ ]` open · `[~]` in progress · `[x]` done. Edit the checkbox in the 
 | 12 | BB-08 | 🟡 | PWA is broken: manifest not linked, service worker never registered and caches wrong files | M | [x] 2026-11-19 |
 | 13 | BB-09 | 🟡 | `<title>` is "React Artifact"; no meta description, favicon or social tags | S | [x] 2026-11-19 |
 | 14 | BB-13 | 🟡 | 443 KB HTML: 200 KB of base64 logo and the full Tailwind preflight inline | M | [x] 2026-11-19 |
-| 15 | BB-15 | 🟡 | GA4 guide refers to a placeholder that does not exist | S | [ ] |
-| 16 | BB-16 | 🟡 | Invalid CSS and an undefined safe-area variable | S | [ ] |
-| 17 | BB-17 | 🟡 | OTP input: no paste, no labels; phone number not normalised | S | [ ] |
-| 18 | BB-18 | 🟢 | Settings toggles (Notifications, Chat lock) only change a label | S | [ ] |
-| 19 | BB-19 | 🟢 | Hard-coded dates and leftover export-tool code | S | [ ] |
-| 20 | BB-20 | 🟢 | No `.gitignore`, `package.json`, linting, tests or CI checks | M | [ ] |
+| 15 | BB-15 | 🟡 | GA4 guide refers to a placeholder that does not exist | S | [x] 2026-11-25 |
+| 16 | BB-16 | 🟡 | Invalid CSS and an undefined safe-area variable | S | [x] 2026-11-25 |
+| 17 | BB-17 | 🟡 | OTP input: no paste, no labels; phone number not normalised | S | [x] 2026-11-25 |
+| 18 | BB-18 | 🟢 | Settings toggles (Notifications, Chat lock) only change a label | S | [x] 2026-11-25 |
+| 19 | BB-19 | 🟢 | Hard-coded dates and leftover export-tool code | S | [x] 2026-11-25 |
+| 20 | BB-20 | 🟢 | No `.gitignore`, `package.json`, linting, tests or CI checks | M | [x] 2026-11-25 |
 
 ---
 
@@ -291,6 +291,8 @@ Match on a preceding `(`, `,`, `:`, `?` or space so that identifiers like `Lo(Pt
 
 ### BB-15 — Analytics not installed · 🟡 · S
 
+> ✅ **Fixed 2026-11-25.** [app/src/analytics.js](app/src/analytics.js) adds Google Analytics 4 **only with consent**. It is off unless the site is built with `VITE_GA_MEASUREMENT_ID` (set it in Vercel → Settings → Environment Variables). With an ID, a banner asks first; nothing is loaded from Google until the visitor taps **Allow**, and Settings → *Privacy • Usage statistics* turns it off again (and deletes the `_ga` cookies). The five events are wired: `new_user`, `chat_open`, `message_sent` (kind only), `plugin_used` (sheet name only), `payment_simulated` (method only). No message text, names or phone numbers are sent. Verified: a build with a test ID made 0 Google requests before consent and 1 after; the data sent held no message text or phone number. A build without an ID shows no banner and makes no Google requests (smoke test). **Still needed from BENBAX:** the real Measurement ID and a privacy policy page.
+
 `GA4-SETUP-GUIDE.md` says "Replace G-BBCHAT in index.html". No `gtag` or GA code exists anywhere. The listed events (`new_user`, `chat_open`, `message_sent`, `plugin_used`, `payment_simulated`) are not wired.
 
 **Fix:** decide whether analytics is wanted. If so, add the GA4 snippet with the real Measurement ID and a cookie-consent banner (Ghana's Data Protection Act 2012 and GDPR for EU visitors). Fire the five events from the relevant handlers.
@@ -298,6 +300,8 @@ Match on a preceding `(`, `,`, `:`, `?` or space so that identifiers like `Lo(Pt
 ---
 
 ### BB-16 — Invalid CSS and an undefined variable · 🟡 · S
+
+> ✅ **Fixed 2026-11-25.** The stray `@import` and raw `@tailwind` lines disappeared with the Vite rebuild (BB-02): the built CSS contains neither (checked). The undefined `var(--safe-area-inset-top)` is replaced by `env(safe-area-inset-*)` through small classes in [app/src/index.css](app/src/index.css) (`safe-top`, `safe-pad`, `safe-bottom-nav`, `safe-bottom-sheet`, `safe-drawer`), and the viewport tag now has `viewport-fit=cover`. The bottom tab bar, bottom sheets and Plugins drawer also keep clear of the iPhone home bar. Side effect fixed: the splash screen had lost its top padding (an invalid variable resets it to 0); it is 24 px again (smoke test).
 
 - In the last `<style>` block, `@import url(fonts…)` appears **after** other rules, so browsers ignore it. Raw `@tailwind base; @tailwind components; @tailwind utilities;` directives were left in the compiled CSS (ignored, but evidence of a broken build step).
 - `paddingTop: var(--safe-area-inset-top)` is used on splash and other pages, but `--safe-area-inset-top` is never defined. On notched iPhones in standalone mode, content can sit under the status bar.
@@ -307,6 +311,8 @@ Match on a preceding `(`, `,`, `:`, `?` or space so that identifiers like `Lo(Pt
 ---
 
 ### BB-17 — OTP and phone input details · 🟡 · S
+
+> ✅ **Fixed 2026-11-25.** Pasting a code (even "Your code is 123 456") fills all six boxes; the first box has `autocomplete="one-time-code"` for SMS autofill, and an autofilled code is spread across the boxes. Each box is labelled "Digit n of 6" inside a "6-digit code" group; Enter verifies. Phone numbers go through [app/src/phone.js](app/src/phone.js): `054 123 4567`, `+233 54 123 4567` and `00233541234567` all become `+233541234567` (E.164), shown as "+233 54 123 4567". Each country checks its own length (Ghana 9 digits after +233) with a clear message. The number is kept on the profile for the backend sign-in. 7 unit tests + 2 smoke tests.
 
 - The OTP boxes have `maxLength=1` and no paste handler, so pasting `123456` only fills one box. No `autocomplete="one-time-code"`, so iOS/Android SMS autofill will not work once real SMS exists.
 - The six OTP inputs have no `aria-label` (screen readers hear "edit text" × 6).
@@ -319,14 +325,20 @@ Match on a preceding `(`, `,`, `:`, `?` or space so that identifiers like `Lo(Pt
 ## 🟢 Low
 
 ### BB-18 — Settings toggles do nothing · 🟢 · S
+
+> ✅ **Fixed 2026-11-25 (implemented).** **Notifications** now asks the browser for permission ([app/src/notify.js](app/src/notify.js)) and shows the real state (On / Off / Blocked / Not supported). A reply that arrives while BBchat is in the background shows a system notification (through the service worker, so it also works in the installed app on Android); tapping it opens BBchat. **Chat lock** ([app/src/lock.js](app/src/lock.js)) sets a 4-digit PIN, stored only as a salted SHA-256 hash. BBchat asks for it when it opens and after a minute in the background; 5 wrong PINs → 30 s wait; "Forgot PIN" logs out (clears the device). Turning it off needs the PIN. The label no longer promises "Disappearing" messages, which do not exist. 4 unit tests + 2 smoke tests.
 "Notifications" and "Privacy • Chat lock" flip a label and show a toast, with no effect. Either implement them (Notification API permission request; a PIN screen for lock) or mark them "Coming soon".
 
 ### BB-19 — Hard-coded dates and leftover export-tool code · 🟢 · S
+
+> ✅ **Fixed 2026-11-25.** Messages, chats and calls now store a timestamp and are labelled when shown ([app/src/time.js](app/src/time.js)): times today, "Yesterday", weekday, then the date. The sample chats are dated relative to the visitor's first open, and the chat shows a divider for each day ("Today", "Yesterday", …) instead of a fixed "TODAY". The scheduler starts at now + 1 h (rounded to 5 min), refuses past times, shows the target chat, and **actually sends** due messages while the app is open (overdue ones on the next open), marking them "Sent ✓". The sample scheduled item is tomorrow 9:00. The leftover export-tool script and `data-clippy` manifest were already gone after BB-02 (checked). 9 unit tests + 1 smoke test (with a fast-forwarded clock).
 - The scheduler defaults to `2026-06-20 10:00` and a seeded item on `2026-06-20`, which is already in the past. Default to "now + 1 h".
 - The seed message times ("09:24", "Yesterday") are static.
 - Leftover export-tool code at the bottom of `index.html`: an external-link rewriter script and an empty `data-clippy-inline-media-manifest` JSON. Remove them in the rebuild.
 
 ### BB-20 — Project hygiene · 🟢 · M
+
+> ✅ **Fixed 2026-11-25.** `.gitignore`, the git baseline and `package.json` were done earlier. Added: **ESLint 10** (`npm run lint`, zero warnings allowed), **Prettier** (`npm run format:check`), **unit tests** with Node's built-in runner (`npm run test:unit`, 18 tests: phone, dates, chat lock) and **Playwright smoke tests** (`npm run test:e2e`, 7 tests × phone + desktop = 14: sign-in → send a message → reload → theme toggle, plus code paste, chat lock, notifications, scheduler and analytics). CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) now runs all of these on every push and pull request on Node 22 and keeps the test report when something fails. `npm run check` runs the fast checks locally.
 - No root `.gitignore` (add `node_modules/`, `dist/`, `.freebuff/`, `.vercel/`, `.env*`).
 - Most files are **untracked** in git (only `README.md` and the workflow are committed). Commit a clean baseline before changing anything, so every fix is reviewable.
 - No `package.json`, ESLint, Prettier, tests or PR checks. Add Playwright smoke tests for: sign-in → send a message → reload → theme toggle.
@@ -340,5 +352,5 @@ Match on a preceding `(`, `,`, `:`, `?` or space so that identifiers like `Lo(Pt
 | **0 — Baseline** (½ day) | BB-20 (git baseline + `.gitignore`) ✅, BB-11 ✅, BB-14 ✅ | Clean, honest repo |
 | **1 — Make it usable & honest** (1 day) | BB-01 (quick patch), BB-05, BB-06, BB-03, BB-10, BB-09, BB-12 | Safe to put on a public URL as a **demo** |
 | **2 — Rebuild source** (2–4 days) | BB-02 ✅ done, BB-04 ✅ done, BB-16, BB-13 | Maintainable Vite project, small bundle |
-| **3 — Demo polish** (1–2 days) | BB-07, BB-08, BB-17, BB-18, BB-19, BB-15 | Installable PWA demo with persistence |
+| **3 — Demo polish** (1–2 days) | BB-07 ✅, BB-08 ✅, BB-17 ✅, BB-18 ✅, BB-19 ✅, BB-15 ✅, BB-16 ✅, BB-20 ✅ | Installable PWA demo with persistence |
 | **4 — Real product** | Backend, real OTP, real messaging, real payments | Out of scope for this review; needs product decisions |

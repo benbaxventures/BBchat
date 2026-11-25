@@ -13,7 +13,7 @@ The site was handed over as a **front-end-only prototype** with no source code a
 | Stage | Goal | Done when |
 |---|---|---|
 | **1. Honest, working demo** *(done, not deployed)* | Fix what was broken or misleading (`BB-01` to `BB-06`), recover editable source, document everything | All six fixes verified, source in `app/`, proof report delivered |
-| **2. Demo ready to publish** *(BB-07 to BB-14 done; BB-15 to BB-20 and go-live next)* | One hosting platform, a clean repo, no fake numbers, correct page metadata, chats saved on the device, installable on phones | `BB-07` to `BB-20` closed; live on `bbchat.benbaxco.com` |
+| **2. Demo ready to publish** *(BB-07 to BB-20 done 2026-11-25; go-live next)* | One hosting platform, a clean repo, no fake numbers, correct page metadata, chats saved on the device, installable on phones | `BB-07` to `BB-20` closed; live on `bbchat.benbaxco.com` |
 | **3. Real product (v2)** | Real accounts with SMS sign-in, real-time messages between people, media, notifications, real payments through a licensed provider | People in Tema can sign up and chat with each other for real |
 
 **Guiding rules:** never claim a feature the system doesn't have (encryption, payments, servers); keep one source of truth (`app/`); and make every change verifiable (git history plus before/after proof).
@@ -98,7 +98,7 @@ flowchart TD
 | Step | Command | Result |
 |---|---|---|
 | Develop | `npm run dev` (in `app/`) | Live-reload server at `localhost:5173` |
-| Check | push to GitHub | CI: `npm ci`, `npm audit --omit=dev`, `npm run build`, output checks |
+| Check | push to GitHub | CI: `npm ci`, `npm audit --omit=dev`, lint, format, unit tests, `npm run build`, output checks, Playwright smoke tests (BB-20) |
 | Deploy | merge to `main` | Vercel runs `npm run build --prefix app` and serves `app/dist` |
 
 Verification used so far:
@@ -258,7 +258,7 @@ The demo's message shape (`{ id, from, text, kind, time, poll?, amount?, method?
 
 ```mermaid
 flowchart LR
-  P1["Stage 1 ✅<br/>BB-01…06 fixed<br/>source recovered"] --> P2["Stage 2: publish demo<br/>BB-07…14 ✅ done<br/>BB-15…20 polish<br/>+ Vercel project + DNS"]
+  P1["Stage 1 ✅<br/>BB-01…06 fixed<br/>source recovered"] --> P2["Stage 2: publish demo<br/>BB-07…20 ✅ done<br/>+ Vercel project + DNS"]
   P2 --> D["Deploy to<br/>bbchat.benbaxco.com"]
   D --> P3["Stage 3: v2 product<br/>auth + DB + realtime<br/>media + push<br/>payments (provider)"]
 ```
