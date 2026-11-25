@@ -1,8 +1,8 @@
 # BBchat backend (Supabase)
 
-The backend turns BBchat from an on-device demo into real messaging: sign-in with an SMS code, accounts, one-to-one and group chats, and messages that reach the other person live.
+The backend turns BBchat from an on-device demo into real messaging: sign-in with an SMS code, accounts, one-to-one and group chats, messages, photos and voice notes that reach the other person live. The web app (`app/`) and the mobile app (`mobile/`) use it the same way, so people on either can chat.
 
-It runs on [Supabase](https://supabase.com) (Postgres, Auth, Realtime), the option recommended in [SYSTEM-DESIGN.md](../SYSTEM-DESIGN.md) §5. The app switches to **live mode** only when it is built with the project's URL and public key. Without them it stays the demo.
+It runs on [Supabase](https://supabase.com) (Postgres, Auth, Realtime, Storage), the option recommended in [SYSTEM-DESIGN.md](../SYSTEM-DESIGN.md) §5. Each app switches to **live mode** only when it is built with the project's URL and public key. Without them it stays the demo.
 
 ---
 
@@ -10,8 +10,9 @@ It runs on [Supabase](https://supabase.com) (Postgres, Auth, Realtime), the opti
 
 | Path | What it is |
 |---|---|
-| `migrations/20261125090000_bbchat_core.sql` | The whole database: tables, row-level security, chat functions, message checks, realtime |
-| `tests/database.test.sql` | 47 database tests (pgTAP): who can see and do what |
+| `migrations/20261125090000_bbchat_core.sql` | The database: tables, row-level security, chat functions, message checks, realtime |
+| `migrations/20261125120000_bbchat_media.sql` | Photos and voice notes: the private `chat-media` bucket, who can add and read files, the `image` and `voice` message kinds |
+| `tests/database.test.sql` | 56 database tests (pgTAP): who can see and do what |
 | `tests/run.sh` | Runs the database tests against the local stack |
 | `local/` | A local Supabase stack in Docker for development and CI (no SMS is sent) |
 
@@ -27,9 +28,10 @@ It runs on [Supabase](https://supabase.com) (Postgres, Auth, Realtime), the opti
 | Live delivery | Supabase Realtime pushes new messages, poll votes and new chats to the people allowed to see them. The app catches up after being offline. |
 | Unread counts | `list_my_chats()` returns each chat with its unread count; `mark_chat_read(chat)` clears it. |
 | Polls | `vote_poll(message, option)`: one vote per person, can be changed; counts update live. |
+| Photos and voice notes | Uploaded to the private Storage bucket `chat-media` under `<chat id>/…` (up to 10 MB; JPEG, PNG, WebP, HEIC; M4A, AAC, MP3, WebM, Ogg). Only the chat's members can add files there or read them; files can't be replaced or deleted through the API. A photo or voice-note message must point at an uploaded file in its own chat. The apps show files through links that expire after an hour. |
 | Safety | Row-level security on every table (outsiders see nothing). Max 20 messages per 10 seconds per person. Blocking: blocked people cannot message you or start a chat with you. Reports are write-only and reviewed in the dashboard. Signed-out visitors can read nothing. |
 
-**Not included yet:** photos and voice notes (Storage), push notifications when the app is closed (Web Push), voice and video calls, Status / Channels / Communities sharing (the app marks those as previews in live mode), and real payments (need a licensed provider; see SYSTEM-DESIGN.md §3.3).
+**Not included yet:** documents and video, push notifications when the app is closed (Web Push / Expo push), voice and video calls, Status / Channels / Communities sharing (the app marks those as previews in live mode), and real payments (need a licensed provider; see SYSTEM-DESIGN.md §3.3).
 
 ---
 
@@ -38,7 +40,7 @@ It runs on [Supabase](https://supabase.com) (Postgres, Auth, Realtime), the opti
 You need a Supabase account and an SMS provider account.
 
 1. **Create a project** at supabase.com. Pick a region close to Ghana (for example Europe West). Keep the database password safe.
-2. **Create the database.** In the dashboard open **SQL Editor**, paste the whole of `migrations/20261125090000_bbchat_core.sql`, and run it. *(Or, with the Supabase CLI: `supabase link --project-ref <ref>` then `supabase db push`.)*
+2. **Create the database.** In the dashboard open **SQL Editor**, paste the whole of `migrations/20261125090000_bbchat_core.sql` and run it, then do the same with `migrations/20261125120000_bbchat_media.sql` (it creates the photo and voice-note bucket; Storage is part of every project). *(Or, with the Supabase CLI: `supabase link --project-ref <ref>` then `supabase db push`.)*
 3. **Turn on phone sign-in.** **Authentication → Sign In / Providers → Phone**: enable it and connect an SMS provider (Twilio, MessageBird, Vonage or Textlocal; a Ghana provider such as Hubtel or Arkesel can be connected through the **Send SMS hook**). Set the message to `Your BBchat code is {{ .Code }}`. Turn **email** sign-in off.
 4. **Optional, for demos and app-store review:** in the same Phone settings, add **test phone numbers** with a fixed code. No SMS is sent for those.
 5. **Connect the app.** In **Project Settings → API** copy the **Project URL** and the public key (called **anon public**, or **publishable** in newer projects). In **Vercel → Settings → Environment Variables** add:
@@ -60,7 +62,7 @@ Requirements: Docker and Node.js 22+.
 supabase/local/up.sh
 ```
 
-This starts Postgres, Auth, the REST API and Realtime on `http://localhost:54321`, applies the migrations, and prints two lines for `app/.env.local`:
+This starts Postgres, Auth, the REST API, Realtime and Storage on `http://localhost:54321`, applies the migrations, and prints two lines for `app/.env.local`:
 
 ```
 VITE_SUPABASE_URL=http://localhost:54321
@@ -72,8 +74,9 @@ Then run the app (`npm run dev` in `app/`) and sign in with **+233 20 000 0001**
 | Command (in `app/`) | What it does |
 |---|---|
 | `npm run backend:up` / `backend:down` | Start the local backend / stop it and delete its data |
-| `npm run test:db` | The 47 database tests |
-| `npm run test:live` | Two people chatting in real browsers through the local backend |
+| `npm run test:db` | The 56 database tests |
+| `npm run test:live` | Two people chatting, then a photo and a voice note, in real browsers through the local backend |
+| `npm run test:live` in `mobile/` | A person on the mobile app (its web build) and a person on the web app: messages, location, photos and voice notes both ways, a group |
 
 **Changing the database:** add a new file in `migrations/` (never edit one that has been applied to the real project), add tests to `tests/database.test.sql`, then `backend:down`, `backend:up`, `test:db`.
 

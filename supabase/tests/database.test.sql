@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(47);
+select plan(56);
 
 -- Act as a signed-in person (what the REST API does with the person's token), or as no one.
 create function pg_temp.act_as(p uuid) returns void language plpgsql as $$
@@ -86,7 +86,7 @@ select throws_ok(
   '23505', null, 'the same message id from the app is stored only once (safe to retry)'
 );
 select throws_ok(
-  format($$ insert into messages (chat_id, kind, body) values (%L, 'voice', '{"text":"x"}') $$, (select id from t_chat)),
+  format($$ insert into messages (chat_id, kind, body) values (%L, 'video', '{"text":"x"}') $$, (select id from t_chat)),
   '23514', null, 'unknown message kinds are refused'
 );
 select lives_ok(
@@ -201,6 +201,49 @@ end $$;
 select throws_ok(
   format($$ insert into messages (chat_id, kind, body) values (%L, 'text', '{"text":"one too many"}') $$, (select id from t_dchat)),
   '54000', null, 'the 21st message within 10 seconds is refused'
+);
+
+-- ---------------------------------------------------------------- photos and voice notes
+-- Esi and Yaw share t_dchat; Ama is not in it.
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000c');
+select lives_ok(
+  format($$ insert into storage.objects (bucket_id, name, owner) values ('chat-media', %L, auth.uid()) $$, (select id from t_dchat) || '/photo1.jpg'),
+  'a chat member can upload a file into the chat''s folder'
+);
+select lives_ok(
+  format($$ insert into messages (chat_id, kind, body) values (%L, 'image', jsonb_build_object('text', '📷 Photo', 'path', %L)) $$,
+    (select id from t_dchat), (select id from t_dchat) || '/photo1.jpg'),
+  'a photo message points at a file in its own chat'
+);
+select throws_ok(
+  format($$ insert into messages (chat_id, kind, body) values (%L, 'voice', jsonb_build_object('text', 'Voice message', 'path', %L)) $$,
+    (select id from t_dchat), (select id from t_dchat) || '/missing.m4a'),
+  '22023', null, 'a voice note must be uploaded before its message'
+);
+select throws_ok(
+  format($$ insert into messages (chat_id, kind, body) values (%L, 'image', jsonb_build_object('text', 'x', 'path', %L)) $$,
+    (select id from t_dchat), (select id from t_chat) || '/photo1.jpg'),
+  '22023', null, 'a message cannot point at another chat''s files'
+);
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000d');
+select is((select count(*)::int from storage.objects where bucket_id = 'chat-media'), 1, 'the other member can see the chat''s files');
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000a');
+select is((select count(*)::int from storage.objects where bucket_id = 'chat-media'), 0, 'an outsider sees none of the chat''s files');
+select throws_ok(
+  format($$ insert into storage.objects (bucket_id, name) values ('chat-media', %L) $$, (select id from t_dchat) || '/sneaky.jpg'),
+  '42501', null, 'an outsider cannot upload into the chat''s folder'
+);
+select throws_ok(
+  $$ insert into storage.objects (bucket_id, name) values ('chat-media', 'not-a-chat/file.jpg') $$,
+  '42501', null, 'files must be inside a chat''s folder'
+);
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000c');
+update storage.objects set name = name || '.bak' where bucket_id = 'chat-media';
+select pg_temp.act_as_admin();
+select is(
+  (select count(*)::int from storage.objects where bucket_id = 'chat-media' and name like '%.bak'),
+  0,
+  'files cannot be renamed or replaced through the API'
 );
 
 select pg_temp.act_as_admin();

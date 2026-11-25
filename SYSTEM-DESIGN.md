@@ -14,7 +14,7 @@ The site was handed over as a **front-end-only prototype** with no source code a
 |---|---|---|
 | **1. Honest, working demo** *(done, not deployed)* | Fix what was broken or misleading (`BB-01` to `BB-06`), recover editable source, document everything | All six fixes verified, source in `app/`, proof report delivered |
 | **2. Demo ready to publish** *(BB-07 to BB-20 done 2026-11-25; go-live next)* | One hosting platform, a clean repo, no fake numbers, correct page metadata, chats saved on the device, installable on phones | `BB-07` to `BB-20` closed; live on `bbchat.benbaxco.com` |
-| **3. Real product (v2)** *(MVP backend built 2026-11-25: sign-in, chats, groups, live messages; not yet deployed)* | Real accounts with SMS sign-in, real-time messages between people, media, notifications, real payments through a licensed provider | People in Tema can sign up and chat with each other for real |
+| **3. Real product (v2)** *(MVP backend built 2026-11-25: sign-in, chats, groups, live messages, photos and voice notes, used by the web app and the mobile app; not yet deployed)* | Real accounts with SMS sign-in, real-time messages between people, media, notifications, real payments through a licensed provider | People in Tema can sign up and chat with each other for real |
 
 **Guiding rules:** never claim a feature the system doesn't have (encryption, payments, servers); keep one source of truth (`app/`); and make every change verifiable (git history plus before/after proof).
 
@@ -151,7 +151,7 @@ flowchart LR
   API --> PUSH --> FCM
 ```
 
-> **Built (2026-11-25):** Auth (phone + SMS code), Postgres with row-level security, the chat functions and Realtime, plus the app's live mode. See [supabase/README.md](supabase/README.md). Still to build from this picture: object storage (photos, voice notes), push notifications, the payments service.
+> **Built (2026-11-25):** Auth (phone + SMS code), Postgres with row-level security, the chat functions and Realtime, object storage for photos and voice notes (private bucket, members only), plus live mode in the web app and in the mobile app (Expo, `mobile/`), which can chat with each other. See [supabase/README.md](supabase/README.md). Still to build from this picture: push notifications, the payments service.
 
 **Recommended approach:** use a **managed backend** (Supabase or Firebase) for auth, database, realtime and storage, so a small team can ship without running servers. Only the **payments service** needs custom server code (an edge or serverless function), because it holds provider secrets and must verify every transaction.
 
@@ -223,7 +223,7 @@ erDiagram
 
 The demo's message shape (`{ id, from, text, kind, time, poll?, amount?, method? }`) maps directly to `MESSAGE.kind` plus `body`, so the UI can move over with little change.
 
-**As built (2026-11-25):** `profiles` (USER), `chats`, `chat_members`, `messages` (kinds: text, poll, location, sticker, gif, game, translate, attachment, `payment_demo`), plus `poll_votes`, `blocks` and `reports`. STATUS, CHANNEL and PAYMENT are not built yet. Full definition: [supabase/migrations](supabase/migrations).
+**As built (2026-11-25):** `profiles` (USER), `chats`, `chat_members`, `messages` (kinds: text, poll, location, sticker, gif, game, translate, attachment, `payment_demo`, `image`, `voice`), plus `poll_votes`, `blocks` and `reports`; files in the Storage bucket `chat-media`. STATUS, CHANNEL and PAYMENT are not built yet. Full definition: [supabase/migrations](supabase/migrations).
 
 ### 3.3 Key flows
 
@@ -271,7 +271,7 @@ flowchart LR
 |---|---|---|
 | 2: publish the demo | BB-07, BB-08, BB-09, BB-10, BB-11, BB-12, BB-13, BB-15, BB-16, BB-17 | 3–5 days |
 | 2.5: code health | Split `App.jsx` into screen files, ESLint, Playwright smoke tests in CI (BB-20) | 2–3 days |
-| 3: v2 MVP | Auth, chats and messages with realtime, profiles ✅ built and tested locally; push, media still to do | 3–5 weeks |
+| 3: v2 MVP | Auth, chats and messages with realtime, profiles, photos and voice notes ✅ built and tested locally (web app and mobile app); push still to do | 3–5 weeks |
 | 3+: payments | Provider onboarding, payments service, webhook verification | 2–4 weeks + provider approval time |
 
 ---

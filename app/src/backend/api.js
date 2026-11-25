@@ -40,6 +40,8 @@ const SERVER_KINDS = [
   "gif",
   "game",
   "translate",
+  "image",
+  "voice",
 ];
 
 /** App message kind → database kind. Payments are always demo receipts (BB-06). */
@@ -76,6 +78,11 @@ export function toServerBody(kind, text, extra = {}) {
     body.amount = String(extra.amount ?? "");
     body.method = String(extra.method ?? "");
   }
+  if ((kind === "image" || kind === "voice") && extra.mediaPath) {
+    body.path = extra.mediaPath;
+    if (extra.durationMs) body.duration_ms = Math.round(extra.durationMs);
+  }
+  if (extra.replyTo) body.reply_to = String(extra.replyTo).slice(0, 300);
   return body;
 }
 
@@ -109,6 +116,12 @@ export function toUiMessage(row, me, members = {}, votes = []) {
     m.amount = b.amount;
     m.method = b.method;
   }
+  if ((row.kind === "image" || row.kind === "voice") && b.path) {
+    m.mediaPath = b.path;
+    if (typeof b.duration_ms === "number") m.durationMs = b.duration_ms;
+  }
+  if (row.kind === "location" && b.url) m.url = b.url;
+  if (b.reply_to) m.replyTo = b.reply_to;
   return m;
 }
 
@@ -327,4 +340,65 @@ export async function subscribe(
     )
     .subscribe((status) => onStatus(status));
   return () => sb.removeChannel(channel);
+}
+
+// ---------------------------------------------------------------- photos and voice notes
+
+/** Private storage bucket for chat media; only chat members can add or read (supabase/migrations). */
+export const MEDIA_BUCKET = "chat-media";
+/** The bucket's limit (10 MB). */
+export const MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+
+const EXTENSIONS = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/heic": "heic",
+  "audio/mp4": "m4a",
+  "audio/m4a": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/aac": "aac",
+  "audio/mpeg": "mp3",
+  "audio/webm": "webm",
+  "audio/ogg": "ogg",
+};
+
+/** "audio/webm;codecs=opus" → "audio/webm" */
+export const baseType = (type) =>
+  String(type || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+
+export const mediaTypeAllowed = (type) => baseType(type) in EXTENSIONS;
+
+/** Storage path of a message's file: "<chat id>/<message client id>.<ext>". */
+export function mediaPathFor(chatId, clientId, type) {
+  return `${chatId}/${clientId}.${EXTENSIONS[baseType(type)] ?? "bin"}`;
+}
+
+/** Upload a photo or voice note (a File or Blob). Safe to retry: same message, same path. */
+export async function uploadMedia(chatId, clientId, blob) {
+  const sb = await getClient();
+  const path = mediaPathFor(chatId, clientId, blob.type);
+  const { error } = await sb.storage
+    .from(MEDIA_BUCKET)
+    .upload(path, blob, { contentType: baseType(blob.type), upsert: false });
+  // Already there from an earlier try whose answer was lost.
+  if (error && !/already exists|duplicate/i.test(error.message)) throw error;
+  return path;
+}
+
+const signed = new Map();
+
+/** A link to a stored file, valid for an hour (cached so a chat doesn't ask again). */
+export async function mediaUrl(path) {
+  const hit = signed.get(path);
+  if (hit && hit.until > Date.now() + 5 * 60_000) return hit.url;
+  const sb = await getClient();
+  const data = await call(
+    sb.storage.from(MEDIA_BUCKET).createSignedUrl(path, 3600),
+  );
+  signed.set(path, { url: data.signedUrl, until: Date.now() + 3600_000 });
+  return data.signedUrl;
 }

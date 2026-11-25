@@ -13,7 +13,7 @@
     "build:all": "npx eas-cli build --platform all --profile preview",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
-    "test:unit": "node --test \"tests/unit/*.test.ts\"",
+    "test:unit": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"tests/unit/*.test.ts\"",
     "web:build": "expo export --platform web --output-dir dist --clear",
     "test:e2e": "playwright test",
     "check": "npm run typecheck && npm run lint && npm run test:unit",

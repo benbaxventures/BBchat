@@ -1,11 +1,15 @@
 # BBchat by BENBAX
 
-BBchat is a chat app demo for BENBAX (Katamanso / Apolonia / Tema, Ghana). It has phone + code sign-in, chats, status, calls, channels, communities, settings and a plugins panel (payments, polls, games, translate, scheduler and more).
+BBchat is a chat app for BENBAX (Katamanso / Apolonia / Tema, Ghana), in three parts that share one backend:
+
+- **Web app** ([app/](app/)): phone + code sign-in, chats, status, calls, channels, communities, settings and a plugins panel (payments, polls, games, translate, scheduler and more). Installable on phones as a web app.
+- **Mobile app** ([mobile/](mobile/)): the iPhone / Android app (Expo + React Native). See [mobile/README.md](mobile/README.md).
+- **Backend** ([supabase/](supabase/)): accounts, chats, messages, photos and voice notes. See [supabase/README.md](supabase/README.md).
 
 > ⚠️ **Status: two modes in one app.**
 > **Demo mode** (the default): no server. Messages are not sent to anyone and get canned replies; chats are **saved on your own device** (BB-07) until you log out. Payments are always DEMO.
-> **Live mode** (when built with the BBchat backend settings): real sign-in by SMS code, real chats between people, messages delivered live. See [supabase/README.md](supabase/README.md). The real backend is built and tested locally but **not set up for BENBAX yet** (needs a Supabase project and an SMS provider).
-> All 20 review issues are fixed: BB-01 to BB-20 (see [ISSUES.md](ISSUES.md)). The plan to a real product is in [SYSTEM-DESIGN.md](SYSTEM-DESIGN.md).
+> **Live mode** (when built with the BBchat backend settings, in the web app and the mobile app): real sign-in by SMS code, real chats between people (phone app ↔ web app too), messages, photos and voice notes delivered live. See [supabase/README.md](supabase/README.md). The real backend is built and tested locally but **not set up for BENBAX yet** (needs a Supabase project and an SMS provider).
+> Review issues (see [ISSUES.md](ISSUES.md)): web app BB-01 to BB-20 all fixed; mobile app BB-21 to BB-36 fixed except BB-34 (needs a check on an Android phone) and BB-35 (app ID, a decision for BENBAX). The plan to a real product is in [SYSTEM-DESIGN.md](SYSTEM-DESIGN.md).
 
 ---
 
@@ -40,6 +44,7 @@ BBchat/
 │   │   ├── lock.js            chat-lock PIN, stored only as a salted hash (BB-18)
 │   │   ├── analytics.js       Google Analytics, only with consent (BB-15)
 │   │   ├── backend/           live mode: api.js (Supabase calls), useLive.js (chats, live updates)
+│   │   ├── media.jsx          live mode: photos, voice notes, recording
 │   │   ├── icons.jsx          35 Lucide icons
 │   │   ├── index.css          Tailwind, theme colours, animations
 │   │   └── assets/            logos (288 px WebP used in the app; 500 px PNG master)
@@ -52,15 +57,19 @@ BBchat/
 │   ├── tests/
 │   │   ├── unit/              phone, dates, chat lock (node --test)
 │   │   ├── e2e/               browser smoke tests on phone + desktop (Playwright)
-│   │   └── live/              two people chatting through the local backend
+│   │   └── live/              two people chatting, photos and voice notes, through the local backend
 │   ├── index.html             page title, description, sharing tags (BB-09)
 │   ├── vite.config.js         build → app/dist/
 │   ├── eslint.config.js · .prettierrc.json · playwright.config.js   (BB-20)
 │   ├── playwright.live.config.js   live-mode browser tests
 │   └── package.json
-├── supabase/                  the backend: database migration, tests, local stack (see its README)
+├── mobile/                    the iPhone / Android app (Expo, React Native; see its README)
+│   ├── App.tsx                screens and state
+│   ├── src/                   dates, phone numbers, saved data, sample chats; backend/ (live mode); screens/SignIn.tsx
+│   └── tests/                 unit/, e2e/ (web build at phone size), live/ (phone app ↔ web app)
+├── supabase/                  the backend: database migrations, tests, local stack (see its README)
 ├── vercel.json                hosting (the only host: BB-12)
-├── .github/workflows/ci.yml   checks on every push: lint, format, tests, build (publishes nothing)
+├── .github/workflows/ci.yml   checks on every push: web app, mobile app, backend (publishes nothing)
 ├── docs/                      architecture diagram
 ├── proof/                     before/after proof reports for management
 ├── README.md · ISSUES.md · SYSTEM-DESIGN.md
@@ -85,7 +94,7 @@ Everything runs in the browser. React state lives in `App` ([app/src/App.jsx](ap
 
 **Payments:** simulated and labelled **DEMO** everywhere (PIN `1234`). No money moves (BB-06).
 
-**Live mode:** if the build has `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, [app/src/backend/useLive.js](app/src/backend/useLive.js) replaces the demo data: the phone screen texts a real code, the profile is saved on the server, chats come from `list_my_chats()`, and new messages, poll votes and new chats arrive through Supabase Realtime. A message shows at once as "Sending…", then ✓✓ once stored, or "Not sent • Tap to retry" (a retry is never stored twice). "New chat" starts a chat by phone number or makes a group. Calls show "coming later"; Status, Channels and Communities are marked as previews. Without those settings, the Supabase library is never downloaded.
+**Live mode:** if the build has `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, [app/src/backend/useLive.js](app/src/backend/useLive.js) replaces the demo data: the phone screen texts a real code, the profile is saved on the server, chats come from `list_my_chats()`, and new messages, poll votes and new chats arrive through Supabase Realtime. A message shows at once as "Sending…", then ✓✓ once stored, or "Not sent • Tap to retry" (a retry is never stored twice). "New chat" starts a chat by phone number or makes a group. **Photos** (Attach → Photos / Camera) and **voice notes** (tap the mic, talk, tap again) are uploaded to the backend's private storage and shown to the chat's members through short-lived links ([app/src/media.jsx](app/src/media.jsx)). Calls show "coming later"; Status, Channels and Communities are marked as previews. Without those settings, the Supabase library is never downloaded.
 
 **Theme:** CSS variables in [app/src/index.css](app/src/index.css). The app starts from the device's light/dark setting, and the Settings → Theme toggle overrides it (BB-04).
 
@@ -104,6 +113,8 @@ Legend: ✅ works · 🟡 simulated (demo only) · ❌ not working
 | Chats, search, filters | ✅ | |
 | Send message + reply | 🟡 / ✅ | Demo: canned reply. Live mode: real people, delivered live |
 | Live mode: SMS sign-in, chats, groups, polls, unread counts | ✅ | Tested locally with two people (`npm run test:live`); needs BENBAX's Supabase project to go live |
+| Live mode: photos and voice notes | ✅ | Private storage, members only, up to 10 MB; tested web ↔ web and phone app ↔ web |
+| Mobile app (iPhone / Android) | ✅ | Demo and live mode; tested on its web build; store builds need an Expo account ([mobile/README.md](mobile/README.md)) |
 | Saved after reload, cleared on log out | ✅ | BB-07 |
 | Install on phone, open offline | ✅ | BB-08 (needs HTTPS, so on the live site) |
 | Page title, description, link preview | ✅ | BB-09 |
@@ -148,6 +159,8 @@ npm run dev
 ```
 
 Open the URL Vite prints (usually http://localhost:5173). Edits reload instantly. The service worker is only active in production builds.
+
+The mobile app runs from `mobile/` (`npm install`, then `npm start` for Expo Go or `npm run web` in a browser); its scripts and live-mode settings are in [mobile/README.md](mobile/README.md).
 
 | Script (in `app/`) | What it does |
 |---|---|

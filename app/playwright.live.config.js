@@ -35,6 +35,13 @@ export default defineConfig({
     timezoneId: "Africa/Accra",
     locale: "en-GB",
     ...devices["Pixel 7"],
+    // A fake microphone (a test tone) so voice notes can be recorded in the tests.
+    launchOptions: {
+      args: [
+        "--use-fake-ui-for-media-stream",
+        "--use-fake-device-for-media-stream",
+      ],
+    },
   },
   webServer: {
     command: `npx vite build --outDir dist-live && npx vite preview --outDir dist-live --port ${PORT} --strictPort`,

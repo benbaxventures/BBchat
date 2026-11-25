@@ -6,6 +6,9 @@ import { devices, expect, test, type Locator, type Page } from "@playwright/test
 const MOBILE = "http://127.0.0.1:4186";
 const WEB = "http://localhost:4174";
 const run = Date.now().toString(36); // unique text per run (the local database keeps old runs)
+// A real 1×1 PNG.
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+const SIGNED = "/storage/v1/object/sign/chat-media/";
 
 // ---------------------------------------------------------------- the mobile app
 async function signInMobile(page: Page, localNumber: string, name: string) {
@@ -68,12 +71,12 @@ async function sendWeb(page: Page, text: string) {
 test("a phone and the web chat live, one-to-one and in a group", async ({ browser }) => {
   const where = { timezoneId: "Africa/Accra", locale: "en-GB" };
   // Akosua on a laptop (the web app's desktop layout), Yaw on an Android phone near Tema.
-  const akosua = await (await browser.newContext(where)).newPage();
+  const akosua = await (await browser.newContext({ ...where, permissions: ["microphone"] })).newPage();
   const yaw = await (
     await browser.newContext({
       ...devices["Pixel 7"],
       ...where,
-      permissions: ["geolocation"],
+      permissions: ["geolocation", "microphone"],
       geolocation: { latitude: 5.6698, longitude: -0.0166 },
     })
   ).newPage();
@@ -111,6 +114,45 @@ test("a phone and the web chat live, one-to-one and in a group", async ({ browse
   await yaw.getByRole("button", { name: "Attach a photo, file or location" }).click();
   await yaw.getByRole("button", { name: "Share current location" }).click();
   await expect(visible(akosua.locator("section").getByText(/My current location/))).toBeVisible({ timeout: 15_000 });
+
+  // Yaw sends a photo from his phone; it reaches the web through storage.
+  await yaw.getByRole("button", { name: "Attach a photo, file or location" }).click();
+  const [chooser] = await Promise.all([
+    yaw.waitForEvent("filechooser"),
+    yaw.getByRole("button", { name: "Choose from library" }).click(),
+  ]);
+  await chooser.setFiles({ name: "harbour.png", mimeType: "image/png", buffer: PNG });
+  await expect(yaw.getByText(/Sending…/)).toHaveCount(0, { timeout: 15_000 });
+  const photoOnWeb = visible(akosua.locator("section").getByAltText("Photo"));
+  await expect(photoOnWeb).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => photoOnWeb.evaluate((img: HTMLImageElement) => img.naturalWidth), { timeout: 15_000 }).toBeGreaterThan(0);
+  expect(await photoOnWeb.getAttribute("src")).toContain(SIGNED);
+
+  // Akosua sends a photo from the web; the phone shows it.
+  await akosua.getByLabel("Choose a photo to send").first().setInputFiles({ name: "fish.png", mimeType: "image/png", buffer: PNG });
+  const photoOnPhone = yaw.locator(`img[src*="${SIGNED}"]`).last();
+  await expect(photoOnPhone).toBeAttached({ timeout: 15_000 });
+  await expect.poll(() => photoOnPhone.evaluate((img: HTMLImageElement) => img.naturalWidth), { timeout: 15_000 }).toBeGreaterThan(0);
+
+  // Voice notes both ways: recorded on the web, played on the phone, and the other way round.
+  await visible(akosua.getByRole("button", { name: "Record voice note" })).click();
+  await akosua.waitForTimeout(1600);
+  await visible(akosua.getByRole("button", { name: "Stop and send voice note" })).click();
+  await expect(yaw.getByRole("button", { name: "Play voice message" }).last()).toBeVisible({ timeout: 15_000 });
+  await yaw.getByRole("button", { name: "Record voice message" }).click();
+  await yaw.waitForTimeout(1600);
+  await yaw.getByRole("button", { name: "Stop recording voice message" }).click();
+  await expect(yaw.getByText(/Sending…/)).toHaveCount(0, { timeout: 15_000 });
+  // (Akosua's own note plays from her local copy; the phone's comes from storage.)
+  const noteOnWeb = akosua.locator(`section audio[src*="${SIGNED}"]`).first();
+  await expect(noteOnWeb).toBeAttached({ timeout: 15_000 });
+  const fetched = await akosua.evaluate(async (url) => {
+    const r = await fetch(url);
+    return { status: r.status, type: r.headers.get("content-type"), size: (await r.arrayBuffer()).byteLength };
+  }, (await noteOnWeb.getAttribute("src"))!);
+  expect(fetched).toMatchObject({ status: 200 });
+  expect(fetched.type).toMatch(/^audio\//);
+  expect(fetched.size).toBeGreaterThan(500);
 
   // While Yaw is on his chat list, a new message shows as unread there.
   await yaw.getByRole("button", { name: "Back to chats" }).click();

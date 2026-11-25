@@ -21,7 +21,18 @@ import {
   setConsent,
   track,
 } from "./analytics.js";
-import { LIVE, friendlyError } from "./backend/api.js";
+import {
+  LIVE,
+  friendlyError,
+  MEDIA_MAX_BYTES,
+  mediaTypeAllowed,
+} from "./backend/api.js";
+import {
+  MediaImage,
+  VoiceNote,
+  recordingSupported,
+  startRecording,
+} from "./media.jsx";
 import { useLive } from "./backend/useLive.js";
 import {
   checkPin,
@@ -176,6 +187,11 @@ export default function App({ onReset }) {
     [toast, setToast] = React.useState(""),
     [showEmoji, setShowEmoji] = React.useState(false),
     [showAttach, setShowAttach] = React.useState(false),
+    // Live mode: a voice note being recorded ({ started, stop, cancel }), and the photo pickers.
+    [recording, setRecording] = React.useState(null),
+    [, setRecordTick] = React.useState(0),
+    photoInput = React.useRef(null),
+    cameraInput = React.useRef(null),
     [showPlugins, setShowPlugins] = React.useState(false),
     [plugins, setPlugins] = React.useState(
       savedState?.plugins ?? {
@@ -353,6 +369,12 @@ export default function App({ onReset }) {
         return () => clearTimeout(m);
       }
     }, [toast]));
+  // Redraw the recording timer twice a second while a voice note is being recorded.
+  React.useEffect(() => {
+    if (!recording) return;
+    const timer = setInterval(() => setRecordTick((n) => n + 1), 500);
+    return () => clearInterval(timer);
+  }, [recording]);
   // Live mode: show the profile stored on the server.
   React.useEffect(() => {
     if (!LIVE || !live.profile) return;
@@ -619,6 +641,50 @@ export default function App({ onReset }) {
           if (notificationsOn && document.hidden)
             showNotice(chatName, R.text, `chat-${activeChatId}`);
         }, 1400));
+    },
+    // Live mode: send a photo picked from the device (or taken with the camera on a phone).
+    sendPhotoFile = (file) => {
+      if (!file) return;
+      if (!file.type.startsWith("image/") || !mediaTypeAllowed(file.type))
+        return showToast("Send a JPEG, PNG or WebP photo");
+      if (file.size > MEDIA_MAX_BYTES)
+        return showToast("Photos can be up to 10 MB");
+      sendMessage("📷 Photo", "image", {
+        file,
+        localUrl: URL.createObjectURL(file),
+      });
+    },
+    // Live mode: tap the mic to start a voice note, tap again to send it.
+    toggleVoiceNote = async () => {
+      if (recording) {
+        const rec = recording;
+        setRecording(null);
+        const { blob, durationMs } = await rec.stop();
+        if (durationMs < 700 || !blob.size)
+          return showToast(
+            "Too short. Tap the mic, talk, then tap again to send.",
+          );
+        if (blob.size > MEDIA_MAX_BYTES)
+          return showToast("Voice notes can be up to 10 MB");
+        const secs = Math.max(1, Math.round(durationMs / 1000));
+        sendMessage(`🎤 Voice message · ${secs}s`, "voice", {
+          file: blob,
+          localUrl: URL.createObjectURL(blob),
+          durationMs,
+        });
+        return;
+      }
+      if (!recordingSupported())
+        return showToast("This browser can't record voice notes");
+      try {
+        setRecording(await startRecording());
+      } catch {
+        showToast("Allow the microphone to record a voice note");
+      }
+    },
+    cancelVoiceNote = () => {
+      recording?.cancel();
+      setRecording(null);
     },
     votePoll = (m, C) => {
       if (LIVE) return live.vote(m, C);
@@ -2623,7 +2689,33 @@ export default function App({ onReset }) {
                           {C.senderName}
                         </b>
                       )}
-                      {C.kind === "poll" && C.poll ? (
+                      {C.replyTo && (
+                        <span className="block text-xs border-l-4 border-[#25D366] bg-black/5 rounded px-2 py-1 mb-1 text-[var(--muted)]">
+                          {C.replyTo}
+                        </span>
+                      )}
+                      {C.kind === "image" && (C.mediaPath || C.localUrl) ? (
+                        <MediaImage
+                          path={C.mediaPath}
+                          localUrl={C.localUrl}
+                          caption={C.text === "📷 Photo" ? "" : C.text}
+                        />
+                      ) : C.kind === "voice" && (C.mediaPath || C.localUrl) ? (
+                        <VoiceNote
+                          path={C.mediaPath}
+                          localUrl={C.localUrl}
+                          durationMs={C.durationMs}
+                        />
+                      ) : C.kind === "location" && C.url ? (
+                        <a
+                          href={C.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline font-bold"
+                        >
+                          {C.text}
+                        </a>
+                      ) : C.kind === "poll" && C.poll ? (
                         <div>
                           <b>
                             {"\uD83D\uDCCA "}
@@ -2769,28 +2861,80 @@ export default function App({ onReset }) {
                 ["Sticker", StickerIcon, "sticker"],
                 ["GIF", GiftIcon, "gif"],
                 ["Payment", CreditCardIcon, "pay"],
-              ].map(([C, T, F]) => (
-                <button
-                  onClick={() => {
-                    if (F === "poll") setSheet("poll");
-                    else if (F === "location") setSheet("location");
-                    else if (F === "sticker") setSheet("sticker");
-                    else if (F === "gif") setSheet("gif");
-                    else if (F === "pay") setSheet("pay");
-                    else
-                      (sendMessage(`\uD83D\uDCCE ${C} shared`),
-                        showToast(`${C} shared in chat`));
-                    setShowAttach(false);
-                  }}
-                  className="flex flex-col items-center gap-1 text-[11px] font-bold py-2"
-                  key={C}
-                >
-                  <span className="w-10 h-10 rounded-full bg-[#e8f6ee] text-[#075E54] grid place-items-center">
-                    <T size={18} />
-                  </span>
-                  {C}
-                </button>
-              ))}
+              ]
+                .filter(([, , F]) => !(LIVE && F === "doc"))
+                .map(([C, T, F]) => (
+                  <button
+                    onClick={() => {
+                      if (LIVE && F === "photo") photoInput.current?.click();
+                      else if (LIVE && F === "camera")
+                        cameraInput.current?.click();
+                      else if (F === "poll") setSheet("poll");
+                      else if (F === "location") setSheet("location");
+                      else if (F === "sticker") setSheet("sticker");
+                      else if (F === "gif") setSheet("gif");
+                      else if (F === "pay") setSheet("pay");
+                      else
+                        (sendMessage(`\uD83D\uDCCE ${C} shared`),
+                          showToast(`${C} shared in chat`));
+                      setShowAttach(false);
+                    }}
+                    className="flex flex-col items-center gap-1 text-[11px] font-bold py-2"
+                    key={C}
+                  >
+                    <span className="w-10 h-10 rounded-full bg-[#e8f6ee] text-[#075E54] grid place-items-center">
+                      <T size={18} />
+                    </span>
+                    {C}
+                  </button>
+                ))}
+            </div>
+          )}
+          {LIVE && (
+            <>
+              <input
+                ref={photoInput}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                aria-label="Choose a photo to send"
+                onChange={(e) => {
+                  sendPhotoFile(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+              <input
+                ref={cameraInput}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                aria-label="Take a photo to send"
+                onChange={(e) => {
+                  sendPhotoFile(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </>
+          )}
+          {recording && (
+            <div
+              className="flex items-center gap-3 px-3 py-2 mb-2 rounded-full bg-red-50 dark:bg-red-950 text-sm"
+              role="status"
+            >
+              <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse" />
+              <b>
+                Recording {Math.floor((Date.now() - recording.started) / 1000)}s
+              </b>
+              <span className="text-[var(--muted)] flex-1">
+                Tap the mic again to send
+              </span>
+              <button
+                onClick={cancelVoiceNote}
+                className="font-bold text-red-700"
+              >
+                Cancel
+              </button>
             </div>
           )}
           <div className="flex items-end gap-1.5 sm:gap-2">
@@ -2842,12 +2986,20 @@ export default function App({ onReset }) {
             ) : (
               <button
                 onClick={() =>
-                  showToast(
-                    "Voice note preview — hold to record in the full app",
-                  )
+                  LIVE
+                    ? toggleVoiceNote()
+                    : showToast(
+                        "Voice note preview — hold to record in the full app",
+                      )
                 }
-                className="bg-[#25D366] text-[#0a1931] p-3.5 rounded-full shadow"
-                aria-label="Voice"
+                className={`${recording ? "bg-red-600 text-white" : "bg-[#25D366] text-[#0a1931]"} p-3.5 rounded-full shadow`}
+                aria-label={
+                  LIVE
+                    ? recording
+                      ? "Stop and send voice note"
+                      : "Record voice note"
+                    : "Voice"
+                }
               >
                 <MicIcon size={20} />
               </button>

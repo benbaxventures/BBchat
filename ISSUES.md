@@ -359,7 +359,7 @@ Review date: 2026-11-25 · Scope: the Expo / React Native app from the branch `b
 | 26 | BB-26 | 🟠 | "Meta AI" button in the main header | S | [x] 2026-11-25 |
 | 27 | BB-27 | 🟠 | Times are frozen text ("Now" forever); chat list not in latest-first order | M | [x] 2026-11-25 |
 | 28 | BB-28 | 🟡 | One tap adds a ❤️; a message reading "Photo" shows blank; message ids can clash | S | [x] 2026-11-25 |
-| 29 | BB-29 | 🟡 | Photos, voice notes and files are kept as temporary file links | M | [ ] |
+| 29 | BB-29 | 🟡 | Photos, voice notes and files are kept as temporary file links | M | [x] 2026-11-25 (live mode) |
 | 30 | BB-30 | 🟡 | Sample people and wording don't fit Ghana / BENBAX | S | [x] 2026-11-25 |
 | 31 | BB-31 | 🟡 | Icon-only buttons have no label for screen readers; 8 px text | S | [x] 2026-11-25 |
 | 32 | BB-32 | 🟡 | Background pattern of 240 logos is re-rendered on every keystroke | S | [x] 2026-11-25 |
@@ -435,6 +435,8 @@ Times are saved as text when something happens ("9:42", "Yesterday", "Now"), so 
 **Fix:** remove tap-to-react; hide the caption only on photo messages; use random ids.
 
 ### BB-29 — Media kept as temporary file links · 🟡 · M
+
+> ✅ **Fixed 2026-11-25 (live mode).** Photos and voice notes are uploaded to the backend's private Storage bucket (`supabase/migrations/20261125120000_bbchat_media.sql`: members of the chat only, 10 MB, files can't be replaced) and shown through one-hour signed links, so they survive restarts and reach the other person. The web app got the same (Attach → Photos / Camera, tap-to-record voice notes). Tested both ways between the phone app and the web app (`npm run test:live` in `mobile/`) and web to web (`app/tests/live/media.spec.js`), plus 9 database tests. The on-device demo keeps the limitation and says so in the profile sheet; documents are not uploaded yet.
 
 Photos, voice notes and files are saved as links to the picker's or recorder's temporary copy. The operating system may clear those, and in the web build they stop working after a reload (the README already warns about this).
 

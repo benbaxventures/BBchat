@@ -1,6 +1,7 @@
 # BBchat local backend: a small Supabase stack for development and automated tests.
 # Same pieces as a hosted Supabase project: Postgres, Auth (phone sign-in), the REST API
-# (PostgREST) and Realtime, behind one gateway on http://localhost:54321.
+# (PostgREST), Realtime and Storage (photos, voice notes), behind one gateway on
+# http://localhost:54321.
 #
 #   ./up.sh     start it, apply supabase/migrations, print the app settings
 #   ./down.sh   stop it and delete its data
@@ -79,6 +80,35 @@ services:
       timeout: 5s
       retries: 30
 
+  # Files (chat photos and voice notes), kept in a Docker volume. Its own database tables are
+  # created when it starts, before the migrations run (they add the bucket and its rules).
+  storage:
+    image: supabase/storage-api:v1.25.7
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ANON_KEY: ${ANON_KEY}
+      SERVICE_KEY: ${SERVICE_ROLE_KEY}
+      POSTGREST_URL: http://rest:3000
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+      AUTH_JWT_SECRET: ${JWT_SECRET}
+      DATABASE_URL: postgres://supabase_storage_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      FILE_SIZE_LIMIT: 52428800
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      TENANT_ID: stub
+      REGION: stub
+      GLOBAL_S3_BUCKET: stub
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+    volumes:
+      - storage-data:/var/lib/storage
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://127.0.0.1:5000/status
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
   rest:
     image: postgrest/postgrest:v12.2.12
     depends_on:
@@ -121,8 +151,11 @@ services:
 
   gateway:
     image: nginx:1.27-alpine
-    depends_on: [auth, rest, realtime]
+    depends_on: [auth, rest, realtime, storage]
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     ports:
       - "127.0.0.1:54321:8000"
+
+volumes:
+  storage-data:

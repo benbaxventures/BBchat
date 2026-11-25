@@ -86,9 +86,18 @@ export function useLive({ enabled, activeChatId, onIncoming, onError }) {
               !(m.clientId && clientIds.has(m.clientId)) &&
               (m.pending || m.failed || m.at >= newest),
           );
+          // A photo or voice note sent from here keeps its local copy, so it doesn't reload.
+          const local = new Map(
+            c.messages.filter((m) => m.localUrl).map((m) => [m.clientId, m]),
+          );
+          const merged = loaded.map((m) =>
+            local.has(m.clientId)
+              ? { ...m, localUrl: local.get(m.clientId).localUrl }
+              : m,
+          );
           return {
             ...c,
-            messages: [...loaded, ...extra].sort((a, b) => a.at - b.at),
+            messages: [...merged, ...extra].sort((a, b) => a.at - b.at),
             loaded: true,
           };
         });
@@ -163,7 +172,9 @@ export function useLive({ enabled, activeChatId, onIncoming, onError }) {
         const messages =
           j >= 0
             ? c.messages.map((m, k) =>
-                k === j ? { ...msg, poll: m.poll ?? msg.poll } : m,
+                k === j
+                  ? { ...msg, poll: m.poll ?? msg.poll, localUrl: m.localUrl }
+                  : m,
               )
             : [...c.messages, msg];
         const next = {
@@ -276,11 +287,22 @@ export function useLive({ enabled, activeChatId, onIncoming, onError }) {
   const deliver = React.useCallback(
     async (chatId, local) => {
       try {
+        // Photos and voice notes: upload the file first (once), then store the message.
+        let mediaPath = local.mediaPath;
+        if (!mediaPath && local.file) {
+          mediaPath = await api.uploadMedia(chatId, local.clientId, local.file);
+          updateChat(chatId, (c) => ({
+            ...c,
+            messages: c.messages.map((m) =>
+              m.clientId === local.clientId ? { ...m, mediaPath } : m,
+            ),
+          }));
+        }
         const row = await api.insertMessage(
           chatId,
           local.kind,
           local.text,
-          local,
+          { ...local, mediaPath },
           local.clientId,
         );
         const saved = api.toUiMessage(
@@ -296,7 +318,11 @@ export function useLive({ enabled, activeChatId, onIncoming, onError }) {
               )
             : c.messages.map((m) =>
                 m.clientId === local.clientId
-                  ? { ...saved, poll: m.poll ?? saved.poll }
+                  ? {
+                      ...saved,
+                      poll: m.poll ?? saved.poll,
+                      localUrl: m.localUrl,
+                    }
                   : m,
               ),
         }));

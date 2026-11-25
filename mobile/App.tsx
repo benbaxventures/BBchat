@@ -58,8 +58,6 @@ import { Connecting, SignIn } from "./src/screens/SignIn.tsx";
 /** Live mode: pin / archive / mute are kept on this phone, per chat. */
 type ChatPrefs = { pinned?: boolean; archived?: boolean; muted?: boolean };
 const LIVE_PREFS_KEY = "bbchat.live-prefs.v1";
-/** Photos and voice notes in live mode need the backend's storage (see supabase/). */
-const LIVE_MEDIA = false;
 const isDefaultCaption = (m: Message) => Boolean(m.attachmentUri || m.mediaPath) && (m.text === "Photo" || m.text === "📷 Photo");
 
 type Tab = "Chats" | "Updates" | "Communities" | "Dashboard" | "Calls";
@@ -1122,8 +1120,8 @@ export default function App() {
                 multiline
                 returnKeyType="default"
               />
-              {draft.trim() || (LIVE && !LIVE_MEDIA) ? (
-                <Pressable accessibilityRole="button" style={[styles.sendButton, !draft.trim() && styles.disabledAction]} onPress={sendMessage} disabled={!draft.trim()} accessibilityLabel="Send message">
+              {draft.trim() ? (
+                <Pressable accessibilityRole="button" style={styles.sendButton} onPress={sendMessage} accessibilityLabel="Send message">
                   <Ionicons name="arrow-up" size={21} color={palette.white} />
                 </Pressable>
               ) : (
@@ -1516,18 +1514,14 @@ export default function App() {
         <Modal visible={showAttachmentOptions} animationType="fade" transparent onRequestClose={() => setShowAttachmentOptions(false)}>
           <View style={styles.modalBackdrop}>
             <View style={styles.actionSheet}>
-              <Text style={styles.sheetTitle}>{LIVE && !LIVE_MEDIA ? "Share" : "Share a photo"}</Text>
-              <Text style={styles.sheetSubtitle}>{LIVE && !LIVE_MEDIA ? "Send your location in this conversation" : "Send a picture in this conversation"}</Text>
-              {(!LIVE || LIVE_MEDIA) && (
-                <>
-                  <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendPhoto(false)}>
-                    <Ionicons name="images" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Choose from library</Text>
-                  </Pressable>
-                  <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendPhoto(true)}>
-                    <Ionicons name="camera" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Take a photo</Text>
-                  </Pressable>
-                </>
-              )}
+              <Text style={styles.sheetTitle}>Share</Text>
+              <Text style={styles.sheetSubtitle}>Send a photo{LIVE ? "" : ", a file"} or your location in this conversation</Text>
+              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendPhoto(false)}>
+                <Ionicons name="images" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Choose from library</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendPhoto(true)}>
+                <Ionicons name="camera" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Take a photo</Text>
+              </Pressable>
               {!LIVE && (
                 <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendDocument()}>
                   <Ionicons name="document-attach-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Share a document</Text>

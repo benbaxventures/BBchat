@@ -6,8 +6,9 @@ cd "$(dirname "$0")"
 node keys.mjs
 set -a; source .env; set +a
 
-# Auth first: it creates its own tables in the auth schema, which the migrations build on.
-docker compose up -d --wait db auth
+# Auth and Storage first: they create their own tables (auth, storage schemas), which the
+# migrations build on.
+docker compose up -d --wait db auth storage
 echo "Applying migrations…"
 for f in $(ls ../migrations/*.sql | sort); do
   echo "  $(basename "$f")"

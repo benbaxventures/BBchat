@@ -28,6 +28,8 @@ export default defineConfig({
     trace: "off",
     timezoneId: "Africa/Accra",
     locale: "en-GB",
+    // A fake microphone (a test tone) so voice notes can be recorded in the tests.
+    launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] },
   },
   webServer: [
     {
