@@ -2,8 +2,9 @@
 
 BBchat is a chat app demo for BENBAX (Katamanso / Apolonia / Tema, Ghana). It has phone + code sign-in, chats, status, calls, channels, communities, settings and a plugins panel (payments, polls, games, translate, scheduler and more).
 
-> ⚠️ **Status: front-end demo, not a live messaging service.**
-> There is **no backend**. Messages are not sent to anyone, and nothing is encrypted or paid. In this demo, chats and settings are **saved on your own device** (BB-07) and stay there until you log out.
+> ⚠️ **Status: two modes in one app.**
+> **Demo mode** (the default): no server. Messages are not sent to anyone and get canned replies; chats are **saved on your own device** (BB-07) until you log out. Payments are always DEMO.
+> **Live mode** (when built with the BBchat backend settings): real sign-in by SMS code, real chats between people, messages delivered live. See [supabase/README.md](supabase/README.md). The real backend is built and tested locally but **not set up for BENBAX yet** (needs a Supabase project and an SMS provider).
 > All 20 review issues are fixed: BB-01 to BB-20 (see [ISSUES.md](ISSUES.md)). The plan to a real product is in [SYSTEM-DESIGN.md](SYSTEM-DESIGN.md).
 
 ---
@@ -38,6 +39,7 @@ BBchat/
 │   │   ├── notify.js          browser notifications (BB-18)
 │   │   ├── lock.js            chat-lock PIN, stored only as a salted hash (BB-18)
 │   │   ├── analytics.js       Google Analytics, only with consent (BB-15)
+│   │   ├── backend/           live mode: api.js (Supabase calls), useLive.js (chats, live updates)
 │   │   ├── icons.jsx          35 Lucide icons
 │   │   ├── index.css          Tailwind, theme colours, animations
 │   │   └── assets/            logos (288 px WebP used in the app; 500 px PNG master)
@@ -49,11 +51,14 @@ BBchat/
 │   │   └── og-image.png           link-preview image, 1200×630 (BB-09)
 │   ├── tests/
 │   │   ├── unit/              phone, dates, chat lock (node --test)
-│   │   └── e2e/               browser smoke tests on phone + desktop (Playwright)
+│   │   ├── e2e/               browser smoke tests on phone + desktop (Playwright)
+│   │   └── live/              two people chatting through the local backend
 │   ├── index.html             page title, description, sharing tags (BB-09)
 │   ├── vite.config.js         build → app/dist/
 │   ├── eslint.config.js · .prettierrc.json · playwright.config.js   (BB-20)
+│   ├── playwright.live.config.js   live-mode browser tests
 │   └── package.json
+├── supabase/                  the backend: database migration, tests, local stack (see its README)
 ├── vercel.json                hosting (the only host: BB-12)
 ├── .github/workflows/ci.yml   checks on every push: lint, format, tests, build (publishes nothing)
 ├── docs/                      architecture diagram
@@ -80,6 +85,8 @@ Everything runs in the browser. React state lives in `App` ([app/src/App.jsx](ap
 
 **Payments:** simulated and labelled **DEMO** everywhere (PIN `1234`). No money moves (BB-06).
 
+**Live mode:** if the build has `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, [app/src/backend/useLive.js](app/src/backend/useLive.js) replaces the demo data: the phone screen texts a real code, the profile is saved on the server, chats come from `list_my_chats()`, and new messages, poll votes and new chats arrive through Supabase Realtime. A message shows at once as "Sending…", then ✓✓ once stored, or "Not sent • Tap to retry" (a retry is never stored twice). "New chat" starts a chat by phone number or makes a group. Calls show "coming later"; Status, Channels and Communities are marked as previews. Without those settings, the Supabase library is never downloaded.
+
 **Theme:** CSS variables in [app/src/index.css](app/src/index.css). The app starts from the device's light/dark setting, and the Settings → Theme toggle overrides it (BB-04).
 
 **Offline and install (BB-08):** after the first visit, the service worker keeps a copy of the app, so it opens without signal. Pages are fetched fresh when online. Phones can install it to the home screen ("Add to Home screen" / "Install app").
@@ -95,7 +102,8 @@ Legend: ✅ works · 🟡 simulated (demo only) · ❌ not working
 | Typing in every field | ✅ | BB-01 |
 | Sign-in | 🟡 | Fixed code `123456`, no SMS. Code paste + SMS autofill, numbers normalised to +233… (BB-17) |
 | Chats, search, filters | ✅ | |
-| Send message + reply | 🟡 | Canned reply, not a real person |
+| Send message + reply | 🟡 / ✅ | Demo: canned reply. Live mode: real people, delivered live |
+| Live mode: SMS sign-in, chats, groups, polls, unread counts | ✅ | Tested locally with two people (`npm run test:live`); needs BENBAX's Supabase project to go live |
 | Saved after reload, cleared on log out | ✅ | BB-07 |
 | Install on phone, open offline | ✅ | BB-08 (needs HTTPS, so on the live site) |
 | Page title, description, link preview | ✅ | BB-09 |
@@ -151,6 +159,9 @@ Open the URL Vite prints (usually http://localhost:5173). Edits reload instantly
 | `npm run test:unit` | Unit tests (phone numbers, dates, chat lock), a few seconds |
 | `npm run test:e2e` | Browser smoke tests on phone and desktop sizes; builds first. One-off setup: `npx playwright install chromium` |
 | `npm run check` | Lint + format + unit tests + build: run before pushing |
+| `npm run backend:up` / `backend:down` | Start / stop the local backend in Docker (see [supabase/README.md](supabase/README.md)) |
+| `npm run test:db` | Database tests: who can see and do what (local backend must be running) |
+| `npm run test:live` | Two people chatting in real browsers through the local backend |
 
 ---
 
@@ -161,7 +172,8 @@ Vercel is the **only** hosting setup (BB-12). It builds the app from source on e
 1. In Vercel, **import** the GitHub repository. Leave the settings empty; `vercel.json` provides them (install `npm ci --prefix app`, build `npm run build --prefix app`, output `app/dist`).
 2. Choose the **production branch** (`main`). Other branches and pull requests get preview links automatically.
 3. Optional, analytics (BB-15): in **Settings → Environment Variables** add `VITE_GA_MEASUREMENT_ID` = your GA4 Measurement ID (`G-…`), then redeploy. Without it, no analytics code runs and no consent banner shows.
-4. Add the domain `bbchat.benbaxco.com`, then create a DNS record `CNAME bbchat → cname.vercel-dns.com` at your DNS provider (Cloudflare: proxy **DNS only** while the certificate is issued).
+4. Live mode (when the backend is set up): add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` the same way. Steps: [supabase/README.md](supabase/README.md).
+5. Add the domain `bbchat.benbaxco.com`, then create a DNS record `CNAME bbchat → cname.vercel-dns.com` at your DNS provider (Cloudflare: proxy **DNS only** while the certificate is issued).
 
 Only `app/dist` is published. `proof/`, `docs/` and the markdown files are **never** served.
 

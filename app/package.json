@@ -17,6 +17,10 @@
     "test:unit": "node --test \"tests/unit/*.test.js\"",
     "test:e2e": "playwright test",
     "test": "npm run test:unit && npm run test:e2e",
+    "backend:up": "../supabase/local/up.sh",
+    "backend:down": "../supabase/local/down.sh",
+    "test:db": "../supabase/tests/run.sh",
+    "test:live": "playwright test -c playwright.live.config.js",
     "check": "npm run lint && npm run format:check && npm run test:unit && npm run build"
   },
   "dependencies": {

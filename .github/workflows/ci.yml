@@ -1,6 +1,8 @@
 # BB-12: checks only, publishes nothing. Hosting is Vercel (see vercel.json).
 # BB-20: runs on every push and pull request: install, security audit, lint, format,
 # unit tests, production build, then browser smoke tests (phone + desktop).
+# Backend job: starts the local Supabase stack in Docker, runs the database tests and a
+# two-person live chat test in the browser.
 name: CI
 
 on:
@@ -50,4 +52,37 @@ jobs:
         with:
           name: playwright-report
           path: app/playwright-report
+          retention-days: 14
+
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+        working-directory: app
+      - name: Start the local backend (Postgres, Auth, REST, Realtime)
+        run: supabase/local/up.sh
+      - name: Database tests (row-level security, chat functions)
+        run: supabase/tests/run.sh
+      - name: Install the test browser
+        run: npx playwright install --with-deps chromium
+        working-directory: app
+      - name: Two-person live chat test
+        run: npm run test:live
+        working-directory: app
+      - name: Backend logs when something fails
+        if: failure()
+        working-directory: supabase/local
+        run: docker compose logs --tail 150
+      - name: Keep the test report when something fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-live
+          path: app/playwright-report-live
           retention-days: 14
