@@ -351,24 +351,26 @@ Review date: 2026-11-25 · Scope: the Expo / React Native app from the branch `b
 
 | # | ID | Sev | Title | Effort | Status |
 |---|---|---|---|---|---|
-| 21 | BB-21 | 🔴 | Saved chats that can't be read are replaced by the sample chats (data loss) | S | [ ] |
-| 22 | BB-22 | 🔴 | "Delivered" ticks ✓✓ and green "online" dots, but nothing leaves the phone | S | [ ] |
-| 23 | BB-23 | 🔴 | Dashboard card "Verified Bitcoin received" | S | [ ] |
-| 24 | BB-24 | 🟠 | Android back button closes the app from inside a chat | S | [ ] |
-| 25 | BB-25 | 🟠 | A chat opens at its oldest message; new messages are below the screen | S | [ ] |
-| 26 | BB-26 | 🟠 | "Meta AI" button in the main header | S | [ ] |
-| 27 | BB-27 | 🟠 | Times are frozen text ("Now" forever); chat list not in latest-first order | M | [ ] |
-| 28 | BB-28 | 🟡 | One tap adds a ❤️; a message reading "Photo" shows blank; message ids can clash | S | [ ] |
+| 21 | BB-21 | 🔴 | Saved chats that can't be read are replaced by the sample chats (data loss) | S | [x] 2026-11-25 |
+| 22 | BB-22 | 🔴 | "Delivered" ticks ✓✓ and green "online" dots, but nothing leaves the phone | S | [x] 2026-11-25 |
+| 23 | BB-23 | 🔴 | Dashboard card "Verified Bitcoin received" | S | [x] 2026-11-25 |
+| 24 | BB-24 | 🟠 | Android back button closes the app from inside a chat | S | [x] 2026-11-25 |
+| 25 | BB-25 | 🟠 | A chat opens at its oldest message; new messages are below the screen | S | [x] 2026-11-25 |
+| 26 | BB-26 | 🟠 | "Meta AI" button in the main header | S | [x] 2026-11-25 |
+| 27 | BB-27 | 🟠 | Times are frozen text ("Now" forever); chat list not in latest-first order | M | [x] 2026-11-25 |
+| 28 | BB-28 | 🟡 | One tap adds a ❤️; a message reading "Photo" shows blank; message ids can clash | S | [x] 2026-11-25 |
 | 29 | BB-29 | 🟡 | Photos, voice notes and files are kept as temporary file links | M | [ ] |
-| 30 | BB-30 | 🟡 | Sample people and wording don't fit Ghana / BENBAX | S | [ ] |
-| 31 | BB-31 | 🟡 | Icon-only buttons have no label for screen readers; 8 px text | S | [ ] |
-| 32 | BB-32 | 🟡 | Background pattern of 240 logos is re-rendered on every keystroke | S | [ ] |
-| 33 | BB-33 | 🟢 | No lint, tests or CI for the mobile app | M | [ ] |
-| 34 | BB-34 | 🟢 | Keyboard may cover the message box on Android (check on a device) | S | [ ] |
-| 35 | BB-35 | 🟢 | App ID `com.bbchat.app`: decide before the first store upload | S | [ ] |
+| 30 | BB-30 | 🟡 | Sample people and wording don't fit Ghana / BENBAX | S | [x] 2026-11-25 |
+| 31 | BB-31 | 🟡 | Icon-only buttons have no label for screen readers; 8 px text | S | [x] 2026-11-25 |
+| 32 | BB-32 | 🟡 | Background pattern of 240 logos is re-rendered on every keystroke | S | [x] 2026-11-25 |
+| 33 | BB-33 | 🟢 | No lint, tests or CI for the mobile app | M | [x] 2026-11-25 |
+| 34 | BB-34 | 🟢 | Keyboard may cover the message box on Android (check on a device) | S | [ ] needs a device |
+| 35 | BB-35 | 🟢 | App ID `com.bbchat.app`: decide before the first store upload | S | [ ] decision for BENBAX |
 | 36 | BB-36 | 🟢 | Messages never leave the phone (no backend) | L | [ ] |
 
 ### BB-21 — Saved chats that can't be read are replaced by the sample chats · 🔴 · S
+
+> ✅ **Fixed 2026-11-25.** Saving and loading moved to [mobile/src/storage.ts](mobile/src/storage.ts). Data that can't be read is copied to a backup key before anything is saved; if the phone's storage itself fails, saving stays off for the session and the app says so. The profile photo has its own key. Data saved by the first version (`bbchat.local.v1`) is converted to the new format and the old entry is left untouched. 6 unit tests + 2 smoke tests (unreadable data is kept; old data is converted).
 
 `App.tsx` loads everything from one storage key (`bbchat.local.v1`). If that read fails, or the saved data doesn't match what this version expects (for example after an app update changes the format), it shows the sample chats **and then saves them over the person's data**. Tested: saved data in an older shape was gone after one launch, replaced by Maya Chen & co. On Android the read can also fail once the saved data passes about 2 MB, which the profile photo (stored inside it as text) makes likely.
 
@@ -376,11 +378,15 @@ Review date: 2026-11-25 · Scope: the Expo / React Native app from the branch `b
 
 ### BB-22 — "Delivered" ticks and "online" dots, but nothing leaves the phone · 🔴 · S
 
+> ✅ **Fixed 2026-11-25.** No ✓✓ and no online dots anywhere; the chat header says "Demo chat on this phone" (groups: member count) instead of "online" / the dead "tap here"; each chat starts with "Demo: messages stay on this phone and are not sent."; the profile says the same. The Chats tab dot now appears only when there are unread chats. Smoke-tested.
+
 Every message you send shows ✓✓ (the familiar "delivered" mark), every contact in "Start a conversation" has a green online dot, a new chat is marked online, and the chat header says "online". In this version messages stay on the phone and nobody's presence is known. Same kind of false claim as BB-05. The header's "tap here for contact info" does nothing when tapped.
 
 **Fix:** no ticks or online dots in the on-device version; in live mode show real states (sending, sent, not sent). Replace the dead "tap here" line.
 
 ### BB-23 — Dashboard card "Verified Bitcoin received" · 🔴 · S
+
+> ✅ **Fixed 2026-11-25.** The Bitcoin card and wording are gone. The dashboard (still behind its password) is "Chat activity on this phone": the count and list of chat openings, which stay on the phone. Smoke-tested.
 
 The Dashboard tab says "A clear view of chat activity and verified Bitcoin" and shows **Verified Bitcoin received · 0 BTC**. There is no wallet or payment of any kind. The card promises a crypto-payment feature the app doesn't have, and taking crypto payments in Ghana needs Bank of Ghana / SEC clearance first (see SYSTEM-DESIGN.md §3.3). Same reasoning as BB-06 and BB-10 on the web app.
 
@@ -388,11 +394,15 @@ The Dashboard tab says "A clear view of chat activity and verified Bitcoin" and 
 
 ### BB-24 — Android back button closes the app from inside a chat · 🟠 · S
 
+> ✅ **Fixed 2026-11-25.** A `BackHandler` closes the open chat first (not while recording a voice note), then returns to the Chats tab, and only then lets Android close the app. Open sheets already close on back through their `Modal`. *Needs a check on an Android phone* (the web build has no back button).
+
 The app has no navigation library and no `BackHandler`, so the Android back button (or back gesture) inside a chat leaves the app instead of returning to the chat list. Most phones in Ghana are Android.
 
 **Fix:** handle the back button: close the open chat (and the open tab) first.
 
 ### BB-25 — A chat opens at its oldest message · 🟠 · S
+
+> ✅ **Fixed 2026-11-25.** The message list scrolls to the newest message when a chat opens and when one is added, unless you have scrolled up to read older ones. Smoke-tested with a 60-message chat and with sending.
 
 The message list never scrolls to the end. Tested with a 60-message chat: it opened on message 0; message 59 was off-screen. A message you send can also land below the screen.
 
@@ -400,17 +410,23 @@ The message list never scrolls to the end. Tested with a 60-message chat: it ope
 
 ### BB-26 — "Meta AI" button in the main header · 🟠 · S
 
+> ✅ **Fixed 2026-11-25.** Removed (button and code).
+
 The sparkles button at the top of the chat list opens meta.ai. It uses another company's product name in BBchat's main screen without an agreement (app stores reject apps that use third-party marks without permission), and it sends people out of the app. The web app dropped "WhatsApp Clone" branding for the same reason (BB-03).
 
 **Fix:** remove it. Easy to restore if BENBAX gets an agreement.
 
 ### BB-27 — Times are frozen text · 🟠 · M
 
+> ✅ **Fixed 2026-11-25.** Messages, chats and status updates store a timestamp; [mobile/src/time.ts](mobile/src/time.ts) labels them when shown (same rules as the web app) and the labels refresh every minute. Chats show day dividers ("Yesterday", "Today"). The list is pinned first, then latest first; sending moves the chat to the top. Old saved times ("9:42", "Yesterday", "Mon") are converted. 4 unit tests + 3 smoke tests.
+
 Times are saved as text when something happens ("9:42", "Yesterday", "Now"), so a chat says "Now" forever and yesterday's "9:42" never becomes "Yesterday". The list is sorted only by pinned, so the chat you just wrote in doesn't move to the top. Same problem as BB-19 on the web app.
 
 **Fix:** store a timestamp on each message and chat, format it when shown (time today, "Yesterday", weekday, date), and sort pinned first, then latest first. Convert data saved by the current version.
 
 ### BB-28 — Small message bugs · 🟡 · S
+
+> ✅ **Fixed 2026-11-25.** Tap-to-react removed (reactions stay in the long-press menu); only photo captions hide the word "Photo"; ids are random (`newId`). Smoke-tested.
 
 - One tap on any message adds or removes a ❤️ (tested). Easy to do by accident while scrolling. Reactions are already in the long-press menu.
 - A text message that is exactly `Photo` shows as an empty bubble (tested), because that word is used to hide the caption of photos.
@@ -426,11 +442,15 @@ Photos, voice notes and files are saved as links to the picker's or recorder's t
 
 ### BB-30 — Sample content doesn't fit Ghana / BENBAX · 🟡 · S
 
+> ✅ **Fixed 2026-11-25.** New samples in [mobile/src/seed.ts](mobile/src/seed.ts): Ama Mensah (Katamanso market), Tema Traders (harbour group, with sender names), Kwame Asante, BENBAX Family (Sunday lunch at Apolonia), Akosua Frimpong; contacts add Yaw Boateng and Efua Owusu; Communities opens Tema Traders. Times are relative to the first launch. The profile has a **Your name** field; your avatar initials and status posts use it.
+
 The sample chats are Maya Chen, Noah Williams, Aria Patel, "Design friends" and "Sunday lunch crew", while the web app and BENBAX's audience are in Katamanso, Apolonia and Tema. Your own avatar is a fixed "B" and your status posts are by "You".
 
 **Fix:** Ghanaian sample people and groups matching the web app (Ama Mensah, Kwame Asante, Tema Traders, …).
 
 ### BB-31 — Accessibility · 🟡 · S
+
+> ✅ **Fixed 2026-11-25.** Every pressable has a role (button, tab, checkbox), and icon-only ones have labels (back, new chat, attach, calls, close, reactions, …); chat rows read "name, last message, time, unread". No text is smaller than 11 px.
 
 Only 12 of the 64 buttons have an `accessibilityLabel`. Icon-only ones (back, new chat, attach, call, video, close) are read as "button" by TalkBack/VoiceOver. Some text is 8 px (the "YOUR SPACE, YOUR PEOPLE" label) or 11 px.
 
@@ -438,11 +458,15 @@ Only 12 of the 64 buttons have an `accessibilityLabel`. Icon-only ones (back, ne
 
 ### BB-32 — Background pattern cost · 🟡 · S
 
+> ✅ **Fixed 2026-11-25.** `LogoPattern` is memoised with `React.memo`, so typing no longer re-renders its 240 images.
+
 `LogoPattern` draws 240 copies of the logo behind each screen and is re-rendered with the whole app on every keystroke. That is noticeable on low-end Android phones.
 
 **Fix:** memoise it (it never changes).
 
 ### BB-33 — No checks for the mobile app · 🟢 · M
+
+> ✅ **Fixed 2026-11-25.** `npm run lint` (ESLint 9 + `eslint-config-expo`, zero warnings allowed), `npm run test:unit` (14 tests: dates, phone numbers, storage), `npm run test:e2e` (7 Playwright smoke tests on the web build at phone size) and `npm run check`. CI has a new **mobile** job running all of them. The audit warnings are unchanged (they are inside Expo's build tools; fixing them needs Expo to update).
 
 Only `tsc` exists. No lint, no tests, nothing in CI. `npm audit` reports 14 warnings (2 high), all in Expo's build tools (glob, minimatch, postcss, image-size), not in code that ships in the app.
 

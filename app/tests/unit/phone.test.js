@@ -29,6 +29,13 @@ test("Ghana: wrong length is refused with a clear message", () => {
   assert.match(r.error, /9 digits after \+233/);
 });
 
+test("Ghana: a 0 number with a digit missing is refused, not read as +233 0…", () => {
+  const r = normalisePhone("+233", "054 123 456");
+  assert.equal(r.ok, false);
+  assert.equal(r.e164, "");
+  assert.match(r.error, /looks incomplete/);
+});
+
 test("Ghana: a 9-digit number that starts with 233 is kept as it is", () => {
   assert.equal(normalisePhone("+233", "233456789").e164, "+233233456789");
 });

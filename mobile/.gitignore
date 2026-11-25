@@ -7,3 +7,6 @@ web-build/
 /BBchat-deployment.zip
 /BBchat-deployment/
 /published-updates/
+dist-live/
+playwright-report/
+test-results/

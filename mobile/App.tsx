@@ -26,6 +26,7 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  BackHandler,
   Image,
   KeyboardAvoidingView,
   Linking,
@@ -40,44 +41,14 @@ import {
   View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { initialsOf, newId } from "./src/model.ts";
+import type { Chat, ConnectionEvent, Contact, Message, StatusUpdate } from "./src/model.ts";
+import { makeSeedChats, makeSeedStatuses, SAMPLE_COMMUNITY_ID, SAMPLE_CONTACTS } from "./src/seed.ts";
+import { loadSaved, saveProfilePhoto, saveState } from "./src/storage.ts";
+import { clock, dayAndClock, dayLabel, formatChatTime, MINUTE } from "./src/time.ts";
 
 type Tab = "Chats" | "Updates" | "Communities" | "Dashboard" | "Calls";
-type Message = {
-  id: string;
-  text: string;
-  time: string;
-  fromMe: boolean;
-  attachmentUri?: string;
-  audioUri?: string;
-  fileName?: string;
-  fileMimeType?: string;
-  locationUri?: string;
-  replyTo?: string;
-  reactions?: string[];
-  starred?: boolean;
-};
-type Chat = {
-  id: string;
-  name: string;
-  initials: string;
-  color: string;
-  preview: string;
-  time: string;
-  unread: number;
-  online?: boolean;
-  pinned?: boolean;
-  archived?: boolean;
-  muted?: boolean;
-  isGroup?: boolean;
-  members?: string[];
-  messages: Message[];
-};
-type StatusUpdate = { id: string; name: string; initials: string; color: string; text: string; time: string; attachmentUri?: string };
-type ConnectionEvent = { id: string; chatId: string; chatName: string; connectedAt: string };
 type InboxFilter = "all" | "unread" | "groups" | "archived" | "starred";
-type Contact = { id: string; name: string; initials: string; color: string; phoneNumber?: string };
-
-const STORAGE_KEY = "bbchat.local.v1";
 
 const palette = {
   ink: "#18331D",
@@ -92,172 +63,10 @@ const palette = {
   white: "#FFFFFF",
 };
 
-const seedChats: Chat[] = [
-  {
-    id: "maya",
-    name: "Maya Chen",
-    initials: "MC",
-    color: "#EBC4B5",
-    preview: "That little coffee place was perfect ☕",
-    time: "9:42",
-    unread: 2,
-    online: true,
-    messages: [
-      { id: "m1", text: "Hey! How was your weekend?", time: "9:34", fromMe: false },
-      { id: "m2", text: "So good, finally got out for a long walk 🌿", time: "9:38", fromMe: true },
-      { id: "m3", text: "That little coffee place was perfect ☕", time: "9:42", fromMe: false },
-    ],
-  },
-  {
-    id: "design",
-    name: "Design friends ✨",
-    initials: "DF",
-    color: "#D8C8EE",
-    preview: "Leo: Dropping the new screens here",
-    time: "9:18",
-    unread: 4,
-    isGroup: true,
-    members: ["maya", "eli", "sophie"],
-    messages: [
-      { id: "d1", text: "Welcome to the group! Share your ideas anytime.", time: "Yesterday", fromMe: false },
-      { id: "d2", text: "Leo: Dropping the new screens here", time: "9:18", fromMe: false },
-    ],
-  },
-  {
-    id: "noah",
-    name: "Noah Williams",
-    initials: "NW",
-    color: "#B7D9D0",
-    preview: "Voice message · 0:18",
-    time: "Yesterday",
-    unread: 0,
-    online: true,
-    messages: [{ id: "n1", text: "Voice message · 0:18", time: "Yesterday", fromMe: false }],
-  },
-  {
-    id: "family",
-    name: "Sunday lunch crew",
-    initials: "SL",
-    color: "#F1D99C",
-    preview: "You: I'll bring something sweet 🍰",
-    time: "Yesterday",
-    unread: 0,
-    isGroup: true,
-    members: ["maya", "noah", "aria"],
-    messages: [{ id: "f1", text: "You: I'll bring something sweet 🍰", time: "Yesterday", fromMe: true }],
-  },
-  {
-    id: "aria",
-    name: "Aria Patel",
-    initials: "AP",
-    color: "#E8BBD0",
-    preview: "See you soon!",
-    time: "Mon",
-    unread: 0,
-    messages: [{ id: "a1", text: "See you soon!", time: "Mon", fromMe: false }],
-  },
-];
-
-const contacts: Contact[] = [
-  { id: "maya", name: "Maya Chen", initials: "MC", color: "#EBC4B5" },
-  { id: "noah", name: "Noah Williams", initials: "NW", color: "#B7D9D0" },
-  { id: "aria", name: "Aria Patel", initials: "AP", color: "#E8BBD0" },
-  { id: "eli", name: "Eli Thompson", initials: "ET", color: "#C3D0EE" },
-  { id: "sophie", name: "Sophie Martin", initials: "SM", color: "#E9D1A8" },
-];
-
-const initialStatuses: StatusUpdate[] = [
-  { id: "maya-status", name: "Maya Chen", initials: "MC", color: "#EBC4B5", text: "Fresh coffee, slow mornings ☕", time: "Today, 9:20 am" },
-  { id: "noah-status", name: "Noah Williams", initials: "NW", color: "#B7D9D0", text: "Out exploring 🌿", time: "Yesterday, 6:45 pm" },
-];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function isMessage(value: unknown): value is Message {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.id === "string" &&
-    typeof value.text === "string" &&
-    typeof value.time === "string" &&
-    typeof value.fromMe === "boolean" &&
-    (value.attachmentUri === undefined || typeof value.attachmentUri === "string") &&
-    (value.audioUri === undefined || typeof value.audioUri === "string") &&
-    (value.fileName === undefined || typeof value.fileName === "string") &&
-    (value.fileMimeType === undefined || typeof value.fileMimeType === "string") &&
-    (value.locationUri === undefined || typeof value.locationUri === "string") &&
-    (value.replyTo === undefined || typeof value.replyTo === "string") &&
-    (value.starred === undefined || typeof value.starred === "boolean") &&
-    (value.reactions === undefined || (Array.isArray(value.reactions) && value.reactions.every((item) => typeof item === "string")))
-  );
-}
-
-function isContact(value: unknown): value is Contact {
-  return (
-    isRecord(value) &&
-    typeof value.id === "string" &&
-    typeof value.name === "string" &&
-    typeof value.initials === "string" &&
-    typeof value.color === "string" &&
-    (value.phoneNumber === undefined || typeof value.phoneNumber === "string")
-  );
-}
-
-function isChat(value: unknown): value is Chat {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.id === "string" &&
-    typeof value.name === "string" &&
-    typeof value.initials === "string" &&
-    typeof value.color === "string" &&
-    typeof value.preview === "string" &&
-    typeof value.time === "string" &&
-    typeof value.unread === "number" &&
-    Array.isArray(value.messages) &&
-    value.messages.every(isMessage)
-  );
-}
-
-function isStatusUpdate(value: unknown): value is StatusUpdate {
-  return (
-    isRecord(value) &&
-    typeof value.id === "string" &&
-    typeof value.name === "string" &&
-    typeof value.initials === "string" &&
-    typeof value.color === "string" &&
-    typeof value.text === "string" &&
-    typeof value.time === "string" &&
-    (value.attachmentUri === undefined || typeof value.attachmentUri === "string")
-  );
-}
-
-function isConnectionEvent(value: unknown): value is ConnectionEvent {
-  return (
-    isRecord(value) &&
-    typeof value.id === "string" &&
-    typeof value.chatId === "string" &&
-    typeof value.chatName === "string" &&
-    typeof value.connectedAt === "string" &&
-    Number.isFinite(Date.parse(value.connectedAt))
-  );
-}
-
-function Avatar({
-  initials,
-  color,
-  size = 54,
-  online = false,
-}: {
-  initials: string;
-  color: string;
-  size?: number;
-  online?: boolean;
-}) {
+function Avatar({ initials, color, size = 54 }: { initials: string; color: string; size?: number }) {
   return (
     <View style={[styles.avatar, { width: size, height: size, borderRadius: size / 2, backgroundColor: color }]}>
       <Text style={[styles.avatarText, { fontSize: size * 0.3 }]}>{initials}</Text>
-      {online && <View style={styles.onlineDot} />}
     </View>
   );
 }
@@ -266,7 +75,8 @@ function BrandMark() {
   return <Image source={require("./assets/benbax-logo.png")} resizeMode="contain" style={styles.brandLogo} accessibilityLabel="Benbax logo" />;
 }
 
-function LogoPattern() {
+// Never changes, so it is drawn once instead of on every keystroke (BB-32).
+const LogoPattern = React.memo(function LogoPattern() {
   return (
     <View pointerEvents="none" style={styles.logoPattern}>
       {Array.from({ length: 240 }, (_, index) => (
@@ -274,14 +84,14 @@ function LogoPattern() {
       ))}
     </View>
   );
-}
+});
 
 function AudioNote({ uri, fromMe }: { uri: string; fromMe: boolean }) {
   const player = useAudioPlayer(uri);
   const status = useAudioPlayerStatus(player);
   const duration = Math.max(1, Math.round(status.duration));
   return (
-    <Pressable
+    <Pressable accessibilityRole="button"
       style={styles.audioNote}
       onPress={(event) => {
         event.stopPropagation();
@@ -304,10 +114,10 @@ function AudioNote({ uri, fromMe }: { uri: string; fromMe: boolean }) {
 }
 
 export default function App() {
-  const [chats, setChats] = useState(seedChats);
-  const [statuses, setStatuses] = useState(initialStatuses);
+  const [chats, setChats] = useState<Chat[]>(() => makeSeedChats());
+  const [statuses, setStatuses] = useState<StatusUpdate[]>(() => makeSeedStatuses());
   const [connectionEvents, setConnectionEvents] = useState<ConnectionEvent[]>([]);
-  const [availableContacts, setAvailableContacts] = useState<Contact[]>(contacts);
+  const [availableContacts, setAvailableContacts] = useState<Contact[]>(SAMPLE_CONTACTS);
   const [tab, setTab] = useState<Tab>("Chats");
   const [adminPasscodeConfigured, setAdminPasscodeConfigured] = useState<boolean | null>(null);
   const [dashboardUnlocked, setDashboardUnlocked] = useState(false);
@@ -331,11 +141,18 @@ export default function App() {
   const [statusDraft, setStatusDraft] = useState("");
   const [showProfile, setShowProfile] = useState(false);
   const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
+  const [profileName, setProfileName] = useState("");
   const [storageReady, setStorageReady] = useState(false);
+  // false when saved data couldn't be read: saving then could overwrite it (BB-21).
+  const [canSave, setCanSave] = useState(true);
+  // Re-label times ("Yesterday", …) as the clock moves on (BB-27).
+  const [now, setNow] = useState(() => Date.now());
   const [storageError, setStorageError] = useState<string | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<boolean | null>(null);
   const [importedContactCount, setImportedContactCount] = useState(0);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const messageScroll = useRef<ScrollView>(null);
+  const stickToBottom = useRef(true);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(recorder);
 
@@ -412,66 +229,63 @@ export default function App() {
   };
 
   useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), MINUTE);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
     let active = true;
-    const restore = async () => {
-      try {
-        const saved = await AsyncStorage.getItem(STORAGE_KEY);
-        if (saved && active) {
-          const parsed: unknown = JSON.parse(saved);
-          if (isRecord(parsed)) {
-            if (Array.isArray(parsed.chats) && parsed.chats.every(isChat)) {
-              setChats(parsed.chats);
-            } else {
-              setStorageError("Saved conversations couldn't be read. Showing sample chats instead.");
-            }
-            if (Array.isArray(parsed.statuses) && parsed.statuses.every(isStatusUpdate)) {
-              setStatuses(parsed.statuses);
-            }
-            if (Array.isArray(parsed.connectionEvents) && parsed.connectionEvents.every(isConnectionEvent)) {
-              setConnectionEvents(parsed.connectionEvents);
-            }
-            if (typeof parsed.profilePhoto === "string" && parsed.profilePhoto.startsWith("data:image/")) {
-              setProfilePhoto(parsed.profilePhoto);
-            }
-            if (Array.isArray(parsed.contacts) && parsed.contacts.every(isContact)) {
-              const savedContacts = parsed.contacts.filter((savedContact) => !contacts.some((item) => item.id === savedContact.id));
-              setAvailableContacts([...contacts, ...savedContacts]);
-              setImportedContactCount(savedContacts.length);
-            }
-          } else {
-            setStorageError("Saved conversations couldn't be read. Showing sample chats instead.");
-          }
-        }
-      } catch {
-        if (active) setStorageError("Local data couldn't be loaded. Changes may not be saved.");
-      } finally {
-        if (active) setStorageReady(true);
+    void loadSaved(AsyncStorage).then((result) => {
+      if (!active) return;
+      if (result.state) {
+        setChats(result.state.chats);
+        setStatuses(result.state.statuses);
+        setConnectionEvents(result.state.connectionEvents);
+        setProfileName(result.state.profileName);
+        const savedContacts = result.state.contacts.filter((saved) => !SAMPLE_CONTACTS.some((item) => item.id === saved.id));
+        setAvailableContacts([...SAMPLE_CONTACTS, ...savedContacts]);
+        setImportedContactCount(savedContacts.length);
       }
-    };
-    void restore();
+      setProfilePhoto(result.profilePhoto);
+      setCanSave(result.canSave);
+      setStorageError(result.problem);
+      setStorageReady(true);
+    });
     return () => {
       active = false;
     };
   }, []);
 
   useEffect(() => {
-    if (!storageReady) return;
+    if (!storageReady || !canSave) return;
     const save = async () => {
       try {
-        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({
+        await saveState(AsyncStorage, {
+          version: 2,
           chats,
           statuses,
           connectionEvents,
-          profilePhoto,
+          profileName,
           contacts: availableContacts.filter((contact) => contact.id.startsWith("device-")),
-        }));
-        setStorageError(null);
+        });
       } catch {
-        setStorageError("BBchat couldn't save your latest changes on this device.");
+        setStorageError("BBchat couldn't save your latest changes on this phone.");
       }
     };
     saveQueue.current = saveQueue.current.then(save, save);
-  }, [chats, statuses, connectionEvents, profilePhoto, availableContacts, storageReady]);
+  }, [chats, statuses, connectionEvents, profileName, availableContacts, storageReady, canSave]);
+
+  useEffect(() => {
+    if (!storageReady || !canSave) return;
+    const save = async () => {
+      try {
+        await saveProfilePhoto(AsyncStorage, profilePhoto);
+      } catch {
+        setStorageError("BBchat couldn't save your profile picture on this phone.");
+      }
+    };
+    saveQueue.current = saveQueue.current.then(save, save);
+  }, [profilePhoto, storageReady, canSave]);
 
   const activeChat = chats.find((chat) => chat.id === activeChatId);
   const visibleChats = useMemo(
@@ -490,16 +304,48 @@ export default function App() {
             chat.messages.some((message) => message.text.toLowerCase().includes(query))
           );
         })
-        .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))),
+        .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.at - a.at),
     [chats, search, inboxFilter],
   );
+
+  // Android back button: leave the chat, then go back to the Chats tab, then let Android close the app (BB-24).
+  // Open sheets handle it themselves through their Modal's onRequestClose.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (activeChatId) {
+        if (!recorderState.isRecording) setActiveChatId(null);
+        return true;
+      }
+      if (tab !== "Chats") {
+        setTab("Chats");
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [activeChatId, tab, recorderState.isRecording]);
+
+  // Open a chat at its newest message, and follow new ones unless the person scrolled up (BB-25).
+  useEffect(() => {
+    stickToBottom.current = true;
+  }, [activeChatId]);
+
+  /** Add a message to a chat and move the chat to the top. */
+  const appendMessage = (chatId: string, message: Message, preview: string) => {
+    stickToBottom.current = true;
+    setChats((current) =>
+      current.map((chat) =>
+        chat.id === chatId ? { ...chat, messages: [...chat.messages, message], preview, at: message.at } : chat,
+      ),
+    );
+  };
 
   const openChat = (id: string, name?: string, initials?: string, color?: string) => {
     const knownChat = chats.find((chat) => chat.id === id);
     const knownContact = availableContacts.find((contact) => contact.id === id);
     setConnectionEvents((current) => [
       {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        id: newId("open-"),
         chatId: id,
         chatName: name ?? knownChat?.name ?? knownContact?.name ?? "New chat",
         connectedAt: new Date().toISOString(),
@@ -519,9 +365,8 @@ export default function App() {
           initials: initials ?? contact?.initials ?? "BB",
           color: color ?? contact?.color ?? "#C8DED5",
           preview: "Say hello 👋",
-          time: "Now",
+          at: Date.now(),
           unread: 0,
-          online: true,
           messages: [],
         },
         ...current,
@@ -536,21 +381,8 @@ export default function App() {
   const sendMessage = () => {
     const text = draft.trim();
     if (!text || !activeChatId) return;
-    const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    const message: Message = {
-      id: `${Date.now()}`,
-      text,
-      time,
-      fromMe: true,
-      replyTo: replyTo?.text,
-    };
-    setChats((current) =>
-      current.map((chat) =>
-        chat.id === activeChatId
-          ? { ...chat, messages: [...chat.messages, message], preview: text, time: "Now" }
-          : chat,
-      ),
-    );
+    const message: Message = { id: newId(), text, at: Date.now(), fromMe: true, replyTo: replyTo?.text };
+    appendMessage(activeChatId, message, `You: ${text}`);
     setDraft("");
     setReplyTo(null);
   };
@@ -558,25 +390,20 @@ export default function App() {
   const createGroup = () => {
     const name = groupName.trim();
     if (!name || groupMembers.length === 0) return;
-    const id = `group-${Date.now()}`;
+    const id = newId("group-");
     const members = availableContacts.filter((contact) => groupMembers.includes(contact.id));
     setChats((current) => [
       {
         id,
         name,
-        initials: name
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((part) => part[0]?.toUpperCase() ?? "")
-          .join(""),
+        initials: initialsOf(name),
         color: "#C9EACB",
         preview: `Group created · ${members.length + 1} members`,
-        time: "Now",
+        at: Date.now(),
         unread: 0,
-        online: false,
         isGroup: true,
         members: groupMembers,
-        messages: [{ id: `${Date.now()}-welcome`, text: `Welcome to ${name}! 👋`, time: "Now", fromMe: true }],
+        messages: [{ id: newId(), text: `Welcome to ${name}! 👋`, at: Date.now(), fromMe: true }],
       },
       ...current,
     ]);
@@ -658,22 +485,15 @@ export default function App() {
       if (result.canceled || !activeChatId) return;
       const photo = result.assets[0];
       if (!photo?.uri) return;
-      const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
       const message: Message = {
-        id: `${Date.now()}`,
+        id: newId(),
         text: draft.trim() || "Photo",
-        time,
+        at: Date.now(),
         fromMe: true,
         attachmentUri: photo.uri,
         replyTo: replyTo?.text,
       };
-      setChats((current) =>
-        current.map((chat) =>
-          chat.id === activeChatId
-            ? { ...chat, messages: [...chat.messages, message], preview: "📷 Photo", time: "Now" }
-            : chat,
-        ),
-      );
+      appendMessage(activeChatId, message, "You: 📷 Photo");
       setDraft("");
       setReplyTo(null);
     } catch {
@@ -689,15 +509,8 @@ export default function App() {
         const uri = recorder.uri;
         await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
         if (!uri || !activeChatId) return;
-        const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-        const message: Message = { id: `${Date.now()}`, text: "Voice message", time, fromMe: true, audioUri: uri };
-        setChats((current) =>
-          current.map((chat) =>
-            chat.id === activeChatId
-              ? { ...chat, messages: [...chat.messages, message], preview: `🎤 Voice message · ${duration}s`, time: "Now" }
-              : chat,
-          ),
-        );
+        const message: Message = { id: newId(), text: "Voice message", at: Date.now(), fromMe: true, audioUri: uri, durationMs: duration * 1000 };
+        appendMessage(activeChatId, message, `You: 🎤 Voice message · ${duration}s`);
         return;
       }
       const permission = await requestRecordingPermissionsAsync();
@@ -717,7 +530,7 @@ export default function App() {
     const text = statusDraft.trim();
     if (!text) return;
     setStatuses((current) => [
-      { id: `status-${Date.now()}`, name: "You", initials: "B", color: "#C9EACB", text, time: "Just now" },
+      { id: newId("status-"), name: profileName.trim() || "You", initials: initialsOf(profileName || "You"), color: "#C9EACB", text, at: Date.now() },
       ...current,
     ]);
     setStatusDraft("");
@@ -731,12 +544,12 @@ export default function App() {
       if (result.canceled || !result.assets[0]?.uri) return;
       setStatuses((current) => [
         {
-          id: `status-${Date.now()}`,
-          name: "You",
-          initials: "B",
+          id: newId("status-"),
+          name: profileName.trim() || "You",
+          initials: initialsOf(profileName || "You"),
           color: "#C9EACB",
           text: "Photo update",
-          time: "Just now",
+          at: Date.now(),
           attachmentUri: result.assets[0].uri,
         },
         ...current,
@@ -829,13 +642,8 @@ export default function App() {
       const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       const { latitude, longitude } = location.coords;
       const mapUrl = `https://maps.google.com/?q=${latitude},${longitude}`;
-      const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-      const message: Message = { id: `${Date.now()}`, text: "📍 My current location · Open map", time, fromMe: true, locationUri: mapUrl };
-      setChats((current) =>
-        current.map((chat) =>
-          chat.id === activeChatId ? { ...chat, messages: [...chat.messages, message], preview: "📍 Location", time: "Now" } : chat,
-        ),
-      );
+      const message: Message = { id: newId(), text: "📍 My current location · Open map", at: Date.now(), fromMe: true, locationUri: mapUrl };
+      appendMessage(activeChatId, message, "You: 📍 Location");
       setShowAttachmentOptions(false);
     } catch {
       Alert.alert("Location unavailable", "BBchat couldn't get your current location. Check device location settings and try again.");
@@ -849,21 +657,16 @@ export default function App() {
       if (result.canceled || !activeChatId) return;
       const file = result.assets[0];
       if (!file) return;
-      const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
       const message: Message = {
-        id: `${Date.now()}`,
+        id: newId(),
         text: `📎 ${file.name}`,
-        time,
+        at: Date.now(),
         fromMe: true,
         attachmentUri: file.uri,
         fileName: file.name,
         fileMimeType: file.mimeType,
       };
-      setChats((current) =>
-        current.map((chat) =>
-          chat.id === activeChatId ? { ...chat, messages: [...chat.messages, message], preview: `📎 ${file.name}`, time: "Now" } : chat,
-        ),
-      );
+      appendMessage(activeChatId, message, `You: 📎 ${file.name}`);
       setShowAttachmentOptions(false);
     } catch {
       Alert.alert("File unavailable", "BBchat couldn't open this file. Check file access and try again.");
@@ -924,14 +727,6 @@ export default function App() {
     }
   };
 
-  const openMetaAI = async () => {
-    try {
-      await Linking.openURL("https://www.meta.ai/");
-    } catch {
-      Alert.alert("Meta AI unavailable", "BBchat couldn't open Meta AI. Try again or open meta.ai in your browser.");
-    }
-  };
-
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -944,70 +739,65 @@ export default function App() {
           >
             <LogoPattern />
             <View style={styles.chatHeader}>
-              <Pressable onPress={() => setActiveChatId(null)} hitSlop={12} style={styles.backButton} disabled={recorderState.isRecording}>
+              <Pressable accessibilityRole="button" onPress={() => setActiveChatId(null)} hitSlop={12} style={styles.backButton} disabled={recorderState.isRecording} accessibilityLabel="Back to chats">
                 <Ionicons name="arrow-back" size={23} color={palette.ink} />
               </Pressable>
-              <Avatar initials={activeChat.initials} color={activeChat.color} size={42} online={activeChat.online} />
+              <Avatar initials={activeChat.initials} color={activeChat.color} size={42} />
               <View style={styles.chatHeaderText}>
                 <Text style={styles.chatHeaderName}>{activeChat.name}</Text>
                 <Text style={styles.chatHeaderStatus}>
-                  {activeChat.isGroup
-                    ? `${(activeChat.members?.length ?? 0) + 1} members`
-                    : activeChat.online
-                      ? "online"
-                      : "tap here for contact info"}
+                  {activeChat.isGroup ? `${(activeChat.members?.length ?? 0) + 1} members` : "Demo chat on this phone"}
                 </Text>
               </View>
-              <Pressable onPress={() => showCallNotice("Video")} style={styles.headerAction} hitSlop={8}>
+              <Pressable accessibilityRole="button" onPress={() => showCallNotice("Video")} style={styles.headerAction} hitSlop={8} accessibilityLabel="Video call">
                 <Ionicons name="videocam-outline" size={23} color={palette.deepGreen} />
               </Pressable>
-              <Pressable onPress={() => showCallNotice("Voice")} style={styles.headerAction} hitSlop={8}>
+              <Pressable accessibilityRole="button" onPress={() => showCallNotice("Voice")} style={styles.headerAction} hitSlop={8} accessibilityLabel="Voice call">
                 <Ionicons name="call-outline" size={21} color={palette.deepGreen} />
               </Pressable>
             </View>
             {storageError && (
-              <Pressable onPress={() => setStorageError(null)} style={styles.storageNotice}>
+              <Pressable accessibilityRole="button" onPress={() => setStorageError(null)} style={styles.storageNotice} accessibilityHint="Dismisses this notice">
                 <Ionicons name="alert-circle-outline" size={16} color="#8F5A00" />
                 <Text style={styles.storageNoticeText}>{storageError}</Text>
                 <Ionicons name="close" size={15} color="#8F5A00" />
               </Pressable>
             )}
             <ScrollView
+              ref={messageScroll}
               style={styles.messageScroll}
               contentContainerStyle={styles.messageList}
               keyboardShouldPersistTaps="handled"
+              scrollEventThrottle={100}
+              onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+                stickToBottom.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 120;
+              }}
+              onContentSizeChange={() => {
+                if (stickToBottom.current) messageScroll.current?.scrollToEnd({ animated: false });
+              }}
             >
               <View style={styles.encryptionNote}>
-                <Ionicons name="chatbubble-ellipses-outline" size={12} color="#8A9B92" />
-                <Text style={styles.encryptionText}>A little space for a good conversation.</Text>
+                <Ionicons name="phone-portrait-outline" size={12} color="#8A9B92" />
+                <Text style={styles.encryptionText}>Demo: messages stay on this phone and are not sent.</Text>
               </View>
-              {activeChat.messages.map((message) => (
+              {activeChat.messages.map((message, index) => {
+                const day = dayLabel(message.at, now);
+                const newDay = index === 0 || dayLabel(activeChat.messages[index - 1].at, now) !== day;
+                return (
+                <React.Fragment key={message.id}>
+                {newDay && (
+                  <View style={styles.dayDivider} accessibilityRole="header">
+                    <Text style={styles.dayDividerText}>{day}</Text>
+                  </View>
+                )}
                 <Pressable
-                  key={message.id}
                   style={[styles.messageBubble, message.fromMe ? styles.myMessage : styles.theirMessage]}
                   onLongPress={() => setMessageAction({ chatId: activeChat.id, messageId: message.id })}
-                  onPress={() =>
-                    setChats((current) =>
-                      current.map((chat) =>
-                        chat.id === activeChat.id
-                          ? {
-                              ...chat,
-                              messages: chat.messages.map((item) =>
-                                item.id === message.id
-                                  ? {
-                                      ...item,
-                                      reactions: item.reactions?.includes("❤️")
-                                        ? item.reactions.filter((reaction) => reaction !== "❤️")
-                                        : [...(item.reactions ?? []), "❤️"],
-                                    }
-                                  : item,
-                              ),
-                            }
-                          : chat,
-                      ),
-                    )
-                  }
+                  accessibilityHint="Long-press for reply, reactions and more"
                 >
+                  {activeChat.isGroup && !message.fromMe && message.senderName && (
+                    <Text style={styles.senderName}>{message.senderName}</Text>
+                  )}
                   {message.replyTo && (
                     <View style={styles.replyPreview}>
                       <Text style={styles.replyPreviewText} numberOfLines={2}>{message.replyTo}</Text>
@@ -1015,7 +805,7 @@ export default function App() {
                   )}
                   {message.attachmentUri && (
                     message.fileName ? (
-                      <Pressable
+                      <Pressable accessibilityRole="button"
                         style={styles.documentAttachment}
                         onPress={(event) => {
                           event.stopPropagation();
@@ -1032,7 +822,7 @@ export default function App() {
                   )}
                   {message.audioUri && <AudioNote uri={message.audioUri} fromMe={message.fromMe} />}
                   {!message.audioUri && !message.fileName && message.locationUri && (
-                    <Pressable
+                    <Pressable accessibilityRole="button"
                       onPress={(event) => {
                         event.stopPropagation();
                         void Linking.openURL(message.locationUri!);
@@ -1041,21 +831,25 @@ export default function App() {
                       <Text style={[styles.messageText, styles.locationLink]}>{message.text}</Text>
                     </Pressable>
                   )}
-                  {!message.audioUri && !message.fileName && !message.locationUri && message.text !== "Photo" && <Text style={styles.messageText}>{message.text}</Text>}
-                  <Text style={styles.messageTime}>{message.time}{message.fromMe ? "  ✓✓" : ""}</Text>
+                  {!message.audioUri && !message.fileName && !message.locationUri && !(message.attachmentUri && message.text === "Photo") && (
+                    <Text style={styles.messageText}>{message.text}</Text>
+                  )}
+                  <Text style={styles.messageTime}>{clock(message.at)}</Text>
                   {Boolean(message.reactions?.length) && (
                     <View style={styles.reactionRow}>
                       {message.reactions?.map((reaction) => <Text key={reaction} style={styles.reactionChip}>{reaction}</Text>)}
                     </View>
                   )}
-                      {message.starred && (
-                        <View style={styles.starredIndicator}>
-                          <Ionicons name="star" size={10} color={palette.amber} />
-                          <Text style={styles.starredIndicatorText}>Starred</Text>
-                        </View>
-                      )}
+                  {message.starred && (
+                    <View style={styles.starredIndicator}>
+                      <Ionicons name="star" size={10} color={palette.amber} />
+                      <Text style={styles.starredIndicatorText}>Starred</Text>
+                    </View>
+                  )}
                 </Pressable>
-              ))}
+                </React.Fragment>
+                );
+              })}
             </ScrollView>
             {replyTo && (
               <View style={styles.replyComposer}>
@@ -1063,15 +857,16 @@ export default function App() {
                   <Text style={styles.replyComposerTitle}>Replying to</Text>
                   <Text style={styles.replyComposerText} numberOfLines={1}>{replyTo.text}</Text>
                 </View>
-                <Pressable onPress={() => setReplyTo(null)} accessibilityLabel="Cancel reply">
+                <Pressable accessibilityRole="button" onPress={() => setReplyTo(null)} accessibilityLabel="Cancel reply">
                   <Ionicons name="close-circle" size={22} color={palette.muted} />
                 </Pressable>
               </View>
             )}
             <View style={styles.composer}>
-              <Pressable
+              <Pressable accessibilityRole="button"
                 style={styles.attachButton}
                 onPress={() => setShowAttachmentOptions(true)}
+                accessibilityLabel="Attach a photo, file or location"
               >
                 <Ionicons name="add" size={28} color="#778780" />
               </Pressable>
@@ -1079,17 +874,18 @@ export default function App() {
                 value={draft}
                 onChangeText={setDraft}
                 placeholder="Message"
+                accessibilityLabel="Message"
                 placeholderTextColor="#A0AAA5"
                 style={styles.messageInput}
                 multiline
                 returnKeyType="default"
               />
               {draft.trim() ? (
-                <Pressable style={styles.sendButton} onPress={sendMessage} accessibilityLabel="Send message">
+                <Pressable accessibilityRole="button" style={styles.sendButton} onPress={sendMessage} accessibilityLabel="Send message">
                   <Ionicons name="arrow-up" size={21} color={palette.white} />
                 </Pressable>
               ) : (
-                <Pressable
+                <Pressable accessibilityRole="button"
                   style={[styles.micButton, recorderState.isRecording && styles.recordingButton]}
                   onPress={() => void toggleVoiceRecording()}
                   accessibilityLabel={recorderState.isRecording ? "Stop recording voice message" : "Record voice message"}
@@ -1115,36 +911,29 @@ export default function App() {
                 <Text style={styles.brandName}>BBchat</Text>
               </View>
               <View style={styles.topActions}>
-                <Pressable
-                  style={styles.topAction}
-                  onPress={() => void openMetaAI()}
-                  accessibilityLabel="Open Meta AI"
-                >
-                  <Ionicons name="sparkles-outline" size={21} color={palette.deepGreen} />
-                </Pressable>
-                <Pressable
+                <Pressable accessibilityRole="button"
                   style={styles.topAction}
                   onPress={() => void createPhotoStatus()}
                   accessibilityLabel="Share a photo status"
                 >
                   <Ionicons name="camera-outline" size={22} color={palette.ink} />
                 </Pressable>
-                <Pressable style={styles.topAction} onPress={() => setShowContacts(true)}>
+                <Pressable accessibilityRole="button" style={styles.topAction} onPress={() => setShowContacts(true)} accessibilityLabel="New chat">
                   <Ionicons name="create-outline" size={23} color={palette.ink} />
                 </Pressable>
-                <Pressable
+                <Pressable accessibilityRole="button"
                   style={styles.profileAvatar}
                   onPress={() => setShowProfile(true)}
                   accessibilityLabel="Open your profile"
                 >
                   {profilePhoto
                     ? <Image source={{ uri: profilePhoto }} resizeMode="cover" style={styles.profileAvatarImage} />
-                    : <Text style={styles.profileInitials}>B</Text>}
+                    : <Text style={styles.profileInitials}>{profileName.trim() ? initialsOf(profileName) : "B"}</Text>}
                 </Pressable>
               </View>
             </View>
             {storageError && (
-              <Pressable onPress={() => setStorageError(null)} style={styles.storageNotice}>
+              <Pressable accessibilityRole="button" onPress={() => setStorageError(null)} style={styles.storageNotice} accessibilityHint="Dismisses this notice">
                 <Ionicons name="alert-circle-outline" size={16} color="#8F5A00" />
                 <Text style={styles.storageNoticeText}>{storageError}</Text>
                 <Ionicons name="close" size={15} color="#8F5A00" />
@@ -1182,6 +971,7 @@ export default function App() {
                     value={search}
                     onChangeText={setSearch}
                     placeholder="Search conversations"
+                    accessibilityLabel="Search conversations"
                     placeholderTextColor="#94A09A"
                     style={styles.searchInput}
                     clearButtonMode="while-editing"
@@ -1192,7 +982,7 @@ export default function App() {
                     {search ? "SEARCH RESULTS" : inboxFilter === "archived" ? "ARCHIVED CHATS" : inboxFilter === "unread" ? "UNREAD CHATS" : inboxFilter === "groups" ? "GROUP CHATS" : inboxFilter === "starred" ? "STARRED MESSAGES" : "RECENT CHATS"}
                   </Text>
                   {inboxFilter !== "all" && (
-                    <Pressable onPress={() => setInboxFilter("all")}>
+                    <Pressable accessibilityRole="button" onPress={() => setInboxFilter("all")}>
                       <Text style={styles.seeAll}>Clear filter</Text>
                     </Pressable>
                   )}
@@ -1205,7 +995,7 @@ export default function App() {
                     { id: "starred", label: "Starred" },
                     { id: "archived", label: "Archived" },
                   ] as const).map((filter) => (
-                    <Pressable
+                    <Pressable accessibilityRole="button"
                       key={filter.id}
                       style={[styles.filterChip, inboxFilter === filter.id && styles.activeFilterChip]}
                       onPress={() => setInboxFilter(filter.id)}
@@ -1217,13 +1007,14 @@ export default function App() {
                 <ScrollView contentContainerStyle={styles.chatList} keyboardShouldPersistTaps="handled">
                   {visibleChats.length ? (
                     visibleChats.map((chat) => (
-                      <Pressable
+                      <Pressable accessibilityRole="button"
                         key={chat.id}
                         style={styles.chatRow}
                         onPress={() => openChat(chat.id)}
                         onLongPress={() => setChatActionId(chat.id)}
+                        accessibilityLabel={`${chat.name}. ${chat.preview}. ${formatChatTime(chat.at, now)}${chat.unread ? `. ${chat.unread} unread` : ""}`}
                       >
-                        <Avatar initials={chat.initials} color={chat.color} online={chat.online} />
+                        <Avatar initials={chat.initials} color={chat.color} />
                         <View style={styles.chatSummary}>
                           <View style={styles.chatTitleRow}>
                             <View style={styles.chatNameLine}>
@@ -1231,7 +1022,7 @@ export default function App() {
                               {chat.pinned && <Ionicons name="pin" size={12} color={palette.green} />}
                               {chat.muted && <Ionicons name="volume-mute" size={13} color={palette.muted} />}
                             </View>
-                            <Text style={[styles.chatTime, chat.unread > 0 && styles.chatTimeUnread]}>{chat.time}</Text>
+                            <Text style={[styles.chatTime, chat.unread > 0 && styles.chatTimeUnread]}>{formatChatTime(chat.at, now)}</Text>
                           </View>
                           <View style={styles.previewRow}>
                             <Text style={styles.chatPreview} numberOfLines={1}>
@@ -1244,7 +1035,7 @@ export default function App() {
                             )}
                           </View>
                         </View>
-                        <Pressable
+                        <Pressable accessibilityRole="button"
                           style={styles.chatMore}
                           onPress={(event) => {
                             event.stopPropagation();
@@ -1303,9 +1094,11 @@ export default function App() {
               ]).map((item) => {
                 const selected = tab === item.name;
                 return (
-                  <Pressable
+                  <Pressable 
                     key={item.name}
                     style={styles.tabItem}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
                     onPress={() => {
                       setTab(item.name);
                       setSearch("");
@@ -1313,7 +1106,7 @@ export default function App() {
                   >
                     <View style={[styles.tabIconWrap, selected && styles.selectedTabIcon]}>
                       <Ionicons name={item.icon} size={20} color={selected ? palette.green : "#95A19B"} />
-                      {item.name === "Chats" && !selected && <View style={styles.tabDot} />}
+                      {item.name === "Chats" && !selected && chats.some((chat) => chat.unread > 0 && !chat.archived) && <View style={styles.tabDot} />}
                     </View>
                     <Text style={[styles.tabLabel, selected && styles.selectedTabLabel]}>{item.name}</Text>
                   </Pressable>
@@ -1331,31 +1124,32 @@ export default function App() {
                   <Text style={styles.sheetTitle}>Start a conversation</Text>
                   <Text style={styles.sheetSubtitle}>Pick someone to say hello to</Text>
                 </View>
-                <Pressable onPress={() => setShowContacts(false)} style={styles.closeButton}>
+                <Pressable accessibilityRole="button" onPress={() => setShowContacts(false)} style={styles.closeButton} accessibilityLabel="Close">
                   <Ionicons name="close" size={21} color={palette.ink} />
                 </Pressable>
               </View>
               <ScrollView>
                 {availableContacts.map((contact) => (
-                  <Pressable
+                  <Pressable accessibilityRole="button"
                     key={contact.id}
                     style={styles.contactRow}
                     onPress={() => openChat(contact.id, contact.name, contact.initials, contact.color)}
+                    accessibilityLabel={`Chat with ${contact.name}`}
                   >
-                    <Avatar initials={contact.initials} color={contact.color} size={48} online />
+                    <Avatar initials={contact.initials} color={contact.color} size={48} />
                     <Text style={styles.contactName}>{contact.name}</Text>
                     <Ionicons name="chevron-forward" size={18} color="#A2ADA8" />
                   </Pressable>
                 ))}
               </ScrollView>
-              <Pressable style={styles.importContactsAction} onPress={() => void importDeviceContacts()}>
+              <Pressable accessibilityRole="button" style={styles.importContactsAction} onPress={() => void importDeviceContacts()}>
                 <Ionicons name="phone-portrait-outline" size={18} color={palette.deepGreen} />
                 <Text style={styles.importContactsText}>
                   {importedContactCount ? `Refresh device contacts · ${importedContactCount} found` : "Import device contacts"}
                 </Text>
                 <Ionicons name="chevron-forward" size={16} color={palette.muted} />
               </Pressable>
-              <Pressable
+              <Pressable accessibilityRole="button"
                 style={styles.createGroupButton}
                 onPress={() => {
                   setShowContacts(false);
@@ -1377,11 +1171,11 @@ export default function App() {
                   <Text style={styles.sheetTitle}>Create a group</Text>
                   <Text style={styles.sheetSubtitle}>Name your group and invite people</Text>
                 </View>
-                <Pressable onPress={() => setShowGroupComposer(false)} style={styles.closeButton}>
+                <Pressable accessibilityRole="button" onPress={() => setShowGroupComposer(false)} style={styles.closeButton} accessibilityLabel="Close">
                   <Ionicons name="close" size={21} color={palette.ink} />
                 </Pressable>
               </View>
-              <TextInput value={groupName} onChangeText={setGroupName} placeholder="Group name" placeholderTextColor="#94A09A" style={styles.groupNameInput} maxLength={40} />
+              <TextInput value={groupName} onChangeText={setGroupName} placeholder="Group name" accessibilityLabel="Group name" placeholderTextColor="#94A09A" style={styles.groupNameInput} maxLength={40} />
               <Text style={styles.groupInviteHeading}>ADD MEMBERS</Text>
               <ScrollView style={styles.groupContacts}>
                 {availableContacts.map((contact) => {
@@ -1391,6 +1185,8 @@ export default function App() {
                       key={contact.id}
                       style={styles.contactRow}
                       onPress={() => setGroupMembers((current) => selected ? current.filter((id) => id !== contact.id) : [...current, contact.id])}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: selected }}
                     >
                       <Avatar initials={contact.initials} color={contact.color} size={44} />
                       <Text style={styles.contactName}>{contact.name}</Text>
@@ -1399,7 +1195,7 @@ export default function App() {
                   );
                 })}
               </ScrollView>
-              <Pressable
+              <Pressable accessibilityRole="button"
                 style={[styles.createGroupButton, (!groupName.trim() || groupMembers.length === 0) && styles.disabledAction]}
                 disabled={!groupName.trim() || groupMembers.length === 0}
                 onPress={createGroup}
@@ -1414,19 +1210,19 @@ export default function App() {
             <View style={styles.actionSheet}>
               <Text style={styles.sheetTitle}>Share a photo</Text>
               <Text style={styles.sheetSubtitle}>Send a picture in this conversation</Text>
-              <Pressable style={styles.actionRow} onPress={() => void sendPhoto(false)}>
+              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendPhoto(false)}>
                 <Ionicons name="images" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Choose from library</Text>
               </Pressable>
-              <Pressable style={styles.actionRow} onPress={() => void sendPhoto(true)}>
+              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendPhoto(true)}>
                 <Ionicons name="camera" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Take a photo</Text>
               </Pressable>
-              <Pressable style={styles.actionRow} onPress={() => void sendDocument()}>
+              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendDocument()}>
                 <Ionicons name="document-attach-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Share a document</Text>
               </Pressable>
-              <Pressable style={styles.actionRow} onPress={() => void sendLocation()}>
+              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendLocation()}>
                 <Ionicons name="location-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Share current location</Text>
               </Pressable>
-              <Pressable style={styles.cancelAction} onPress={() => setShowAttachmentOptions(false)}><Text style={styles.cancelActionText}>Cancel</Text></Pressable>
+              <Pressable accessibilityRole="button" style={styles.cancelAction} onPress={() => setShowAttachmentOptions(false)}><Text style={styles.cancelActionText}>Cancel</Text></Pressable>
             </View>
           </View>
         </Modal>
@@ -1440,30 +1236,30 @@ export default function App() {
                   <>
                     <Text style={styles.sheetTitle}>{selectedChat.name}</Text>
                     <Text style={styles.sheetSubtitle}>Conversation options</Text>
-                    <Pressable style={styles.actionRow} onPress={() => handleChatAction("pin")}>
+                    <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleChatAction("pin")}>
                       <Ionicons name={selectedChat.pinned ? "pin-outline" : "pin"} size={20} color={palette.deepGreen} />
                       <Text style={styles.actionText}>{selectedChat.pinned ? "Unpin chat" : "Pin chat"}</Text>
                     </Pressable>
-                    <Pressable style={styles.actionRow} onPress={() => handleChatAction("archive")}>
+                    <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleChatAction("archive")}>
                       <Ionicons name={selectedChat.archived ? "archive-outline" : "archive"} size={20} color={palette.deepGreen} />
                       <Text style={styles.actionText}>{selectedChat.archived ? "Move to inbox" : "Archive chat"}</Text>
                     </Pressable>
-                    <Pressable style={styles.actionRow} onPress={() => handleChatAction("unread")}>
+                    <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleChatAction("unread")}>
                       <Ionicons name="mail-unread-outline" size={20} color={palette.deepGreen} />
                       <Text style={styles.actionText}>{selectedChat.unread ? "Mark as read" : "Mark as unread"}</Text>
                     </Pressable>
-                    <Pressable style={styles.actionRow} onPress={() => handleChatAction("mute")}>
+                    <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleChatAction("mute")}>
                       <Ionicons name={selectedChat.muted ? "volume-high-outline" : "volume-mute-outline"} size={20} color={palette.deepGreen} />
                       <Text style={styles.actionText}>{selectedChat.muted ? "Unmute notifications" : "Mute notifications"}</Text>
                     </Pressable>
-                    <Pressable style={styles.actionRow} onPress={() => handleChatAction("delete")}>
+                    <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleChatAction("delete")}>
                       <Ionicons name="trash-outline" size={20} color="#B83232" />
                       <Text style={[styles.actionText, styles.destructiveText]}>Delete conversation</Text>
                     </Pressable>
                   </>
                 );
               })()}
-              <Pressable style={styles.cancelAction} onPress={() => setChatActionId(null)}><Text style={styles.cancelActionText}>Cancel</Text></Pressable>
+              <Pressable accessibilityRole="button" style={styles.cancelAction} onPress={() => setChatActionId(null)}><Text style={styles.cancelActionText}>Cancel</Text></Pressable>
             </View>
           </View>
         </Modal>
@@ -1471,8 +1267,8 @@ export default function App() {
           <View style={styles.modalBackdrop}>
             <View style={styles.actionSheet}>
               <Text style={styles.sheetTitle}>Delete this conversation?</Text>
-              <Text style={styles.sheetSubtitle}>Its messages will be removed from this device and can't be recovered.</Text>
-              <Pressable
+              <Text style={styles.sheetSubtitle}>Its messages will be removed from this device and can’t be recovered.</Text>
+              <Pressable accessibilityRole="button"
                 style={styles.deleteConfirmButton}
                 onPress={() => {
                   if (deleteChatId) {
@@ -1484,7 +1280,7 @@ export default function App() {
               >
                 <Text style={styles.deleteConfirmText}>Delete conversation</Text>
               </Pressable>
-              <Pressable style={styles.cancelAction} onPress={() => setDeleteChatId(null)}><Text style={styles.cancelActionText}>Keep conversation</Text></Pressable>
+              <Pressable accessibilityRole="button" style={styles.cancelAction} onPress={() => setDeleteChatId(null)}><Text style={styles.cancelActionText}>Keep conversation</Text></Pressable>
             </View>
           </View>
         </Modal>
@@ -1494,9 +1290,10 @@ export default function App() {
               <Text style={styles.sheetTitle}>Message options</Text>
               <View style={styles.quickReactions}>
                 {["❤️", "😂", "👍", "😮", "🙏"].map((emoji) => (
-                  <Pressable
+                  <Pressable accessibilityRole="button"
                     key={emoji}
                     style={styles.quickReaction}
+                    accessibilityLabel={`React with ${emoji}`}
                     onPress={() => {
                       if (messageAction) {
                         const { chatId, messageId } = messageAction;
@@ -1515,14 +1312,14 @@ export default function App() {
                   </Pressable>
                 ))}
               </View>
-              <Pressable style={styles.actionRow} onPress={() => handleMessageAction("reply")}><Ionicons name="return-up-back" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Reply</Text></Pressable>
-              <Pressable style={styles.actionRow} onPress={() => void handleMessageShare("copy")}><Ionicons name="copy-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Copy text</Text></Pressable>
-              <Pressable style={styles.actionRow} onPress={() => void handleMessageShare("share")}><Ionicons name="share-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Share</Text></Pressable>
-              <Pressable style={styles.actionRow} onPress={() => handleMessageAction("star")}><Ionicons name="star-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Star / unstar</Text></Pressable>
+              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleMessageAction("reply")}><Ionicons name="return-up-back" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Reply</Text></Pressable>
+              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void handleMessageShare("copy")}><Ionicons name="copy-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Copy text</Text></Pressable>
+              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void handleMessageShare("share")}><Ionicons name="share-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Share</Text></Pressable>
+              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleMessageAction("star")}><Ionicons name="star-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Star / unstar</Text></Pressable>
               {messageAction && chats.find((chat) => chat.id === messageAction.chatId)?.messages.find((message) => message.id === messageAction.messageId)?.fromMe && (
-                <Pressable style={styles.actionRow} onPress={() => handleMessageAction("delete")}><Ionicons name="trash-outline" size={20} color="#B83232" /><Text style={[styles.actionText, styles.destructiveText]}>Delete message</Text></Pressable>
+                <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleMessageAction("delete")}><Ionicons name="trash-outline" size={20} color="#B83232" /><Text style={[styles.actionText, styles.destructiveText]}>Delete message</Text></Pressable>
               )}
-              <Pressable style={styles.cancelAction} onPress={() => setMessageAction(null)}><Text style={styles.cancelActionText}>Cancel</Text></Pressable>
+              <Pressable accessibilityRole="button" style={styles.cancelAction} onPress={() => setMessageAction(null)}><Text style={styles.cancelActionText}>Cancel</Text></Pressable>
             </View>
           </View>
         </Modal>
@@ -1531,11 +1328,11 @@ export default function App() {
             <View style={styles.actionSheet}>
               <View style={styles.sheetHeader}>
                 <View><Text style={styles.sheetTitle}>Share a status</Text><Text style={styles.sheetSubtitle}>Let your people know what’s up</Text></View>
-                <Pressable onPress={() => setShowStatusComposer(false)} style={styles.closeButton}><Ionicons name="close" size={21} color={palette.ink} /></Pressable>
+                <Pressable accessibilityRole="button" onPress={() => setShowStatusComposer(false)} style={styles.closeButton} accessibilityLabel="Close"><Ionicons name="close" size={21} color={palette.ink} /></Pressable>
               </View>
-              <TextInput value={statusDraft} onChangeText={setStatusDraft} placeholder="Write a quick update…" placeholderTextColor="#94A09A" style={styles.statusInput} multiline maxLength={240} />
+              <TextInput value={statusDraft} onChangeText={setStatusDraft} placeholder="Write a quick update…" accessibilityLabel="Status update" placeholderTextColor="#94A09A" style={styles.statusInput} multiline maxLength={240} />
               <Text style={styles.statusCounter}>{statusDraft.length}/240</Text>
-              <Pressable style={[styles.createGroupButton, !statusDraft.trim() && styles.disabledAction]} disabled={!statusDraft.trim()} onPress={createStatus}><Text style={styles.createGroupButtonText}>Share status</Text></Pressable>
+              <Pressable accessibilityRole="button" style={[styles.createGroupButton, !statusDraft.trim() && styles.disabledAction]} disabled={!statusDraft.trim()} onPress={createStatus}><Text style={styles.createGroupButtonText}>Share status</Text></Pressable>
             </View>
           </View>
         </Modal>
@@ -1544,7 +1341,7 @@ export default function App() {
             <View style={styles.profileSheet}>
               <View style={styles.sheetHandle} />
               <View style={styles.profileHeader}>
-                <Pressable style={styles.profilePictureButton} onPress={() => void pickProfilePhoto()} accessibilityLabel="Choose profile picture">
+                <Pressable accessibilityRole="button" style={styles.profilePictureButton} onPress={() => void pickProfilePhoto()} accessibilityLabel="Choose profile picture">
                   <View style={styles.profilePicture}>
                     {profilePhoto
                       ? <Image source={{ uri: profilePhoto }} resizeMode="cover" style={styles.profilePictureImage} />
@@ -1553,20 +1350,30 @@ export default function App() {
                   <View style={styles.profileCameraBadge}><Ionicons name="camera" size={13} color={palette.white} /></View>
                 </Pressable>
                 <View style={styles.profileHeaderCopy}>
-                  <Text style={styles.sheetTitle}>Your BBchat</Text>
-                  <Text style={styles.sheetSubtitle}>This device · local profile</Text>
-                  <Pressable onPress={() => void pickProfilePhoto()} accessibilityLabel="Change profile picture">
+                  <Text style={styles.sheetTitle}>{profileName.trim() || "Your BBchat"}</Text>
+                  <Text style={styles.sheetSubtitle}>This phone · local profile</Text>
+                  <Pressable accessibilityRole="button" onPress={() => void pickProfilePhoto()} accessibilityLabel="Change profile picture">
                     <Text style={styles.profilePhotoAction}>{profilePhoto ? "Change profile picture" : "Add a profile picture"}</Text>
                   </Pressable>
                 </View>
                 {profilePhoto && (
-                  <Pressable onPress={() => setProfilePhoto(null)} accessibilityLabel="Remove profile picture" style={styles.removeProfilePhoto}>
+                  <Pressable accessibilityRole="button" onPress={() => setProfilePhoto(null)} accessibilityLabel="Remove profile picture" style={styles.removeProfilePhoto}>
                     <Ionicons name="trash-outline" size={18} color="#B83232" />
                   </Pressable>
                 )}
               </View>
-              <View style={styles.profileInfoRow}><Ionicons name="shield-checkmark-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>Your chats are stored on this device. No account is connected.</Text></View>
-              <Pressable style={styles.profileInfoRow} onPress={() => void enableNotifications()}>
+              <TextInput
+                value={profileName}
+                onChangeText={setProfileName}
+                placeholder="Your name"
+                accessibilityLabel="Your name"
+                placeholderTextColor="#94A09A"
+                style={styles.groupNameInput}
+                maxLength={40}
+              />
+              <View style={styles.profileInfoRow}><Ionicons name="shield-checkmark-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>Demo: your chats are stored on this phone and messages are not sent. No account is connected.</Text></View>
+              <View style={styles.profileInfoRow}><Ionicons name="images-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>Photos, voice notes and files point to temporary copies on this phone and may disappear when it clears space.</Text></View>
+              <Pressable accessibilityRole="button" style={styles.profileInfoRow} onPress={() => void enableNotifications()}>
                 <Ionicons name="notifications-outline" size={20} color={palette.deepGreen} />
                 <View style={styles.profileActionCopy}>
                   <Text style={styles.profileInfoText}>Device notifications</Text>
@@ -1575,12 +1382,12 @@ export default function App() {
                 <Ionicons name="chevron-forward" size={17} color={palette.muted} />
               </Pressable>
               {notificationPermission && (
-                <Pressable style={styles.notificationTestButton} onPress={() => void sendTestNotification()}>
+                <Pressable accessibilityRole="button" style={styles.notificationTestButton} onPress={() => void sendTestNotification()}>
                   <Text style={styles.notificationTestText}>Send test notification</Text>
                 </Pressable>
               )}
               <View style={styles.profileInfoRow}><Ionicons name="cloud-offline-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>Remote push and message sync need a server and push credentials.</Text></View>
-              <Pressable style={styles.cancelAction} onPress={() => setShowProfile(false)}><Text style={styles.cancelActionText}>Close</Text></Pressable>
+              <Pressable accessibilityRole="button" style={styles.cancelAction} onPress={() => setShowProfile(false)}><Text style={styles.cancelActionText}>Close</Text></Pressable>
             </View>
           </View>
         </Modal>
@@ -1618,21 +1425,21 @@ function TabContent({
         <Text style={styles.pageTitle}>updates.</Text>
         <Text style={styles.pageSubtitle}>A few moments from your friends.</Text>
         <Text style={[styles.sectionTitle, styles.secondaryHeading]}>RECENT UPDATES</Text>
-        <Pressable style={styles.statusCreateCard} onPress={onCreateStatus}>
+        <Pressable accessibilityRole="button" style={styles.statusCreateCard} onPress={onCreateStatus}>
           <View style={styles.statusCreateIcon}><Ionicons name="add" size={22} color={palette.deepGreen} /></View>
           <View style={styles.updateInfo}><Text style={styles.chatName}>Add your status</Text><Text style={styles.chatPreview}>Share a moment with your people</Text></View>
           <Ionicons name="chevron-forward" size={18} color="#A2ADA8" />
         </Pressable>
-        <Pressable style={styles.photoStatusCard} onPress={onCreatePhotoStatus}>
+        <Pressable accessibilityRole="button" style={styles.photoStatusCard} onPress={onCreatePhotoStatus}>
           <View style={styles.statusCreateIcon}><Ionicons name="image-outline" size={20} color={palette.deepGreen} /></View>
           <View style={styles.updateInfo}><Text style={styles.chatName}>Share a photo</Text><Text style={styles.chatPreview}>Add a picture to your status</Text></View>
           <Ionicons name="chevron-forward" size={18} color="#A2ADA8" />
         </Pressable>
         {statuses.map((status) => (
-          <Pressable
+          <Pressable accessibilityRole="button"
             key={status.id}
             style={styles.updateCard}
-            onPress={() => Alert.alert(status.name, `${status.text}\n\n${status.time}`)}
+            onPress={() => Alert.alert(status.name, `${status.text}\n\n${dayAndClock(status.at)}`)}
           >
             <View style={styles.storyRing}>
               {status.attachmentUri
@@ -1642,7 +1449,7 @@ function TabContent({
             <View style={styles.updateInfo}>
               <Text style={styles.chatName}>{status.name}</Text>
               <Text style={styles.chatPreview} numberOfLines={1}>{status.text}</Text>
-              <Text style={styles.statusTime}>{status.time}</Text>
+              <Text style={styles.statusTime}>{dayAndClock(status.at)}</Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color="#A2ADA8" />
           </Pressable>
@@ -1655,17 +1462,17 @@ function TabContent({
       <View style={styles.secondaryPage}>
         <Text style={styles.pageTitle}>Better together.</Text>
         <Text style={styles.pageSubtitle}>Bring your favorite groups into one place.</Text>
-        <Pressable style={styles.communityCard} onPress={() => onOpenChat("design")}>
+        <Pressable accessibilityRole="button" style={styles.communityCard} onPress={() => onOpenChat(SAMPLE_COMMUNITY_ID)}>
           <View style={[styles.communityIcon, { backgroundColor: "#E9DFF6" }]}>
-            <Ionicons name="color-palette" size={24} color="#7657A4" />
+            <Ionicons name="storefront" size={24} color="#7657A4" />
           </View>
           <View style={styles.updateInfo}>
-            <Text style={styles.chatName}>Design friends ✨</Text>
+            <Text style={styles.chatName}>Tema Traders</Text>
             <Text style={styles.chatPreview}>4 members · Open group chat</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color="#A2ADA8" />
         </Pressable>
-        <Pressable style={styles.outlineAction} onPress={onCreateGroup}>
+        <Pressable accessibilityRole="button" style={styles.outlineAction} onPress={onCreateGroup}>
           <Ionicons name="people" size={19} color={palette.deepGreen} />
           <Text style={styles.outlineActionText}>Create a group</Text>
         </Pressable>
@@ -1683,7 +1490,7 @@ function TabContent({
         </View>
         <Text style={styles.emptyCallsTitle}>No recent calls</Text>
         <Text style={styles.emptyCallsText}>When you make or receive a call, it’ll appear here.</Text>
-        <Pressable style={styles.primaryAction} onPress={onStartChat}>
+        <Pressable accessibilityRole="button" style={styles.primaryAction} onPress={onStartChat}>
           <Text style={styles.primaryActionText}>Start a conversation</Text>
         </Pressable>
       </View>
@@ -1695,7 +1502,7 @@ function ConnectionDashboard({ events }: { events: ConnectionEvent[] }) {
   return (
     <ScrollView style={styles.dashboardScroll} contentContainerStyle={styles.dashboardPage}>
       <Text style={styles.pageTitle}>Your dashboard.</Text>
-      <Text style={styles.pageSubtitle}>A clear view of chat activity and verified Bitcoin.</Text>
+      <Text style={styles.pageSubtitle}>Chat activity on this phone.</Text>
 
       <View style={styles.connectionMetricCard}>
         <View style={styles.metricIcon}><Ionicons name="people" size={20} color={palette.deepGreen} /></View>
@@ -1704,19 +1511,10 @@ function ConnectionDashboard({ events }: { events: ConnectionEvent[] }) {
         <Text style={styles.connectionMetricHint}>Chat openings recorded on this device</Text>
       </View>
 
-      <View style={styles.bitcoinMetricCard}>
-        <View style={styles.bitcoinMetricIcon}><Ionicons name="logo-bitcoin" size={20} color="#765400" /></View>
-        <View style={styles.bitcoinMetricCopy}>
-          <Text style={styles.bitcoinMetricTitle}>Verified Bitcoin received</Text>
-          <Text style={styles.bitcoinMetricHint}>Only confirmed payments count</Text>
-        </View>
-        <Text style={styles.bitcoinMetricValue}>0 BTC</Text>
-      </View>
-
       <View style={styles.ledgerNotice}>
         <Ionicons name="information-circle-outline" size={19} color="#765400" />
         <Text style={styles.ledgerNoticeText}>
-          Opening a chat does not create Bitcoin. Payments are not configured, so no BTC is being received or accumulated. These activity records stay on this device and are not shared with other users.
+          A record is added each time a conversation is opened on this phone. The records stay on this phone and are not shared with anyone.
         </Text>
       </View>
 
@@ -1804,7 +1602,7 @@ function DashboardPasscodeGate({
             />
           )}
           {error && <Text style={styles.adminPasscodeError}>{error}</Text>}
-          <Pressable
+          <Pressable accessibilityRole="button"
             style={[styles.adminPasscodeButton, (!passcode || (!configured && !confirmation)) && styles.disabledAction]}
             onPress={onSubmit}
             disabled={!passcode || (!configured && !confirmation)}
@@ -1839,7 +1637,7 @@ const styles = StyleSheet.create({
   welcomeCopy: { flex: 1, zIndex: 1 },
   welcomeEyebrow: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "rgba(255,255,255,0.11)", borderRadius: 12, paddingHorizontal: 9, paddingVertical: 6, marginBottom: 10 },
   welcomeEyebrowDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: palette.amber },
-  welcomeEyebrowText: { color: "#EAF8EA", fontSize: 8, fontWeight: "800", letterSpacing: 0.75 },
+  welcomeEyebrowText: { color: "#EAF8EA", fontSize: 11, fontWeight: "800", letterSpacing: 0.75 },
   welcomeTitle: { color: palette.white, fontSize: 27, lineHeight: 31, letterSpacing: -0.6, fontWeight: "800" },
   welcomeSubtitle: { color: "#D1E9D1", fontSize: 11, marginTop: 7 },
   welcomeArt: { width: 72, height: 116, alignItems: "center", justifyContent: "center", marginLeft: -2 },
@@ -1868,7 +1666,6 @@ const styles = StyleSheet.create({
   chatMore: { width: 26, height: 44, alignItems: "center", justifyContent: "center" },
   avatar: { alignItems: "center", justifyContent: "center", position: "relative" },
   avatarText: { color: "#394940", fontWeight: "800", letterSpacing: 0.1 },
-  onlineDot: { position: "absolute", right: 0, bottom: 1, width: 13, height: 13, borderRadius: 7, backgroundColor: palette.green, borderWidth: 2, borderColor: palette.white },
   chatSummary: { flex: 1, height: "100%", justifyContent: "center", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },
   chatTitleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
   chatNameLine: { flex: 1, flexDirection: "row", alignItems: "center", gap: 5 },
@@ -1878,7 +1675,7 @@ const styles = StyleSheet.create({
   previewRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 5, gap: 8 },
   chatPreview: { color: palette.muted, fontSize: 12, flex: 1 },
   unreadBadge: { minWidth: 19, height: 19, paddingHorizontal: 5, borderRadius: 10, backgroundColor: palette.deepGreen, alignItems: "center", justifyContent: "center" },
-  unreadText: { color: palette.white, fontSize: 10, fontWeight: "800" },
+  unreadText: { color: palette.white, fontSize: 11, fontWeight: "800" },
   emptySearch: { alignItems: "center", paddingTop: 42, gap: 10 },
   emptyText: { color: palette.muted, fontSize: 14 },
   tabBar: { height: 68, borderTopWidth: 1, borderTopColor: "#F0F3F1", paddingHorizontal: 10, flexDirection: "row", justifyContent: "space-around", alignItems: "center", backgroundColor: palette.white },
@@ -1886,7 +1683,7 @@ const styles = StyleSheet.create({
   tabIconWrap: { height: 30, minWidth: 48, borderRadius: 16, alignItems: "center", justifyContent: "center", position: "relative" },
   selectedTabIcon: { backgroundColor: palette.paleGreen },
   tabDot: { position: "absolute", width: 7, height: 7, borderRadius: 4, right: 10, top: 3, backgroundColor: palette.amber, borderWidth: 1, borderColor: palette.white },
-  tabLabel: { color: "#929E98", fontSize: 10, fontWeight: "600" },
+  tabLabel: { color: "#929E98", fontSize: 11, fontWeight: "600" },
   selectedTabLabel: { color: palette.deepGreen, fontWeight: "800" },
   chatHeader: { height: 64, flexDirection: "row", alignItems: "center", paddingHorizontal: 14, borderBottomColor: palette.line, borderBottomWidth: 1, gap: 10 },
   backButton: { width: 28, alignItems: "flex-start", justifyContent: "center" },
@@ -1897,20 +1694,23 @@ const styles = StyleSheet.create({
   messageScroll: { flex: 1, backgroundColor: "transparent" },
   messageList: { paddingHorizontal: 16, paddingTop: 18, paddingBottom: 18, flexGrow: 1 },
   encryptionNote: { alignSelf: "center", backgroundColor: "#EAF7EB", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 5, marginBottom: 19 },
-  encryptionText: { color: "#7A8981", fontSize: 10 },
+  encryptionText: { color: "#7A8981", fontSize: 11 },
   messageBubble: { maxWidth: "82%", paddingHorizontal: 13, paddingTop: 10, paddingBottom: 7, borderRadius: 16, marginBottom: 9, minWidth: 80 },
   myMessage: { alignSelf: "flex-end", backgroundColor: "#DDF3DE", borderBottomRightRadius: 5 },
   theirMessage: { alignSelf: "flex-start", backgroundColor: palette.white, borderBottomLeftRadius: 5 },
   messageText: { color: palette.ink, fontSize: 14, lineHeight: 20 },
-  messageTime: { alignSelf: "flex-end", color: "#88968F", fontSize: 9, marginTop: 4 },
+  dayDivider: { alignSelf: "center", backgroundColor: "rgba(255,255,255,0.92)", borderRadius: 9, paddingHorizontal: 10, paddingVertical: 4, marginVertical: 8 },
+  dayDividerText: { color: "#5F6F67", fontSize: 11, fontWeight: "700" },
+  senderName: { color: palette.deepGreen, fontSize: 12, fontWeight: "800", marginBottom: 2 },
+  messageTime: { alignSelf: "flex-end", color: "#88968F", fontSize: 11, marginTop: 4 },
   starredIndicator: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 4 },
-  starredIndicatorText: { color: palette.muted, fontSize: 9 },
+  starredIndicatorText: { color: palette.muted, fontSize: 11 },
   messageImage: { width: 224, height: 172, borderRadius: 11, marginBottom: 5, backgroundColor: palette.canvas },
   documentAttachment: { width: 230, minHeight: 68, flexDirection: "row", alignItems: "center", gap: 9, backgroundColor: "rgba(255,255,255,0.65)", borderRadius: 12, padding: 9, marginBottom: 4 },
   documentIcon: { width: 38, height: 42, borderRadius: 11, backgroundColor: palette.paleGreen, alignItems: "center", justifyContent: "center" },
   documentCopy: { flex: 1, gap: 4 },
   documentName: { color: palette.ink, fontSize: 11, fontWeight: "700" },
-  documentHint: { color: palette.muted, fontSize: 9 },
+  documentHint: { color: palette.muted, fontSize: 11 },
   locationLink: { color: palette.deepGreen, textDecorationLine: "underline" },
   replyPreview: { borderLeftWidth: 3, borderLeftColor: palette.green, backgroundColor: "rgba(20,88,28,0.07)", paddingHorizontal: 8, paddingVertical: 5, borderRadius: 5, marginBottom: 7 },
   replyPreviewText: { color: palette.muted, fontSize: 11 },
@@ -1918,19 +1718,19 @@ const styles = StyleSheet.create({
   reactionChip: { overflow: "hidden", borderRadius: 9, backgroundColor: palette.white, paddingHorizontal: 6, paddingVertical: 2, fontSize: 12 },
   replyComposer: { marginHorizontal: 12, paddingHorizontal: 12, paddingVertical: 8, borderLeftWidth: 3, borderLeftColor: palette.green, backgroundColor: palette.paleGreen, borderRadius: 9, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   replyComposerCopy: { flex: 1, gap: 2 },
-  replyComposerTitle: { color: palette.deepGreen, fontSize: 10, fontWeight: "800" },
+  replyComposerTitle: { color: palette.deepGreen, fontSize: 11, fontWeight: "800" },
   replyComposerText: { color: palette.muted, fontSize: 11 },
   recordingButton: { backgroundColor: "#B83232" },
   recordingStatus: { minHeight: 34, paddingHorizontal: 18, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#FFF1EF" },
   recordingDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#D23A32" },
   recordingText: { color: "#7A322C", fontSize: 11, fontWeight: "700" },
-  recordingHint: { color: "#A05A50", fontSize: 10, marginLeft: "auto" },
+  recordingHint: { color: "#A05A50", fontSize: 11, marginLeft: "auto" },
   audioNote: { flexDirection: "row", alignItems: "center", gap: 10, minWidth: 188, paddingVertical: 5 },
   audioPlayButton: { width: 34, height: 34, borderRadius: 17, backgroundColor: palette.deepGreen, alignItems: "center", justifyContent: "center" },
   audioPlayButtonSent: { backgroundColor: "#A7DBAA" },
   audioWave: { flex: 1, flexDirection: "row", alignItems: "center", gap: 2 },
   audioWaveBar: { width: 2, borderRadius: 1, backgroundColor: palette.green },
-  audioDuration: { color: palette.muted, fontSize: 9, marginLeft: 3 },
+  audioDuration: { color: palette.muted, fontSize: 11, marginLeft: 3 },
   composer: { minHeight: 62, paddingHorizontal: 11, paddingVertical: 8, flexDirection: "row", alignItems: "flex-end", gap: 7, backgroundColor: palette.white },
   attachButton: { width: 34, height: 42, alignItems: "center", justifyContent: "center" },
   messageInput: { flex: 1, maxHeight: 100, minHeight: 42, borderRadius: 22, backgroundColor: palette.canvas, paddingHorizontal: 16, paddingTop: 11, paddingBottom: 9, color: palette.ink, fontSize: 14 },
@@ -1941,24 +1741,18 @@ const styles = StyleSheet.create({
   dashboardPage: { paddingHorizontal: 22, paddingTop: 30, paddingBottom: 28 },
   connectionMetricCard: { marginTop: 23, minHeight: 160, padding: 20, borderRadius: 22, backgroundColor: palette.deepGreen },
   metricIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: "#EAF7EB", alignItems: "center", justifyContent: "center", marginBottom: 14 },
-  metricEyebrow: { color: "#C9EACB", fontSize: 10, fontWeight: "800", letterSpacing: 1 },
+  metricEyebrow: { color: "#C9EACB", fontSize: 11, fontWeight: "800", letterSpacing: 1 },
   connectionMetricValue: { color: palette.white, fontSize: 34, lineHeight: 40, fontWeight: "800", marginTop: 3 },
   connectionMetricHint: { color: "#D1E9D1", fontSize: 11, marginTop: 2 },
-  bitcoinMetricCard: { marginTop: 13, minHeight: 78, paddingHorizontal: 14, paddingVertical: 13, borderRadius: 17, backgroundColor: "#FFF1C9", flexDirection: "row", alignItems: "center", gap: 10 },
-  bitcoinMetricIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: "#FFE39A", alignItems: "center", justifyContent: "center" },
-  bitcoinMetricCopy: { flex: 1 },
-  bitcoinMetricTitle: { color: palette.ink, fontSize: 12, fontWeight: "800" },
-  bitcoinMetricHint: { color: palette.muted, fontSize: 10, marginTop: 3 },
-  bitcoinMetricValue: { color: "#765400", fontSize: 14, fontWeight: "800" },
   ledgerNotice: { marginTop: 13, padding: 12, borderRadius: 13, backgroundColor: "#FFF9E9", borderWidth: 1, borderColor: "#F1E2BA", flexDirection: "row", alignItems: "flex-start", gap: 8 },
-  ledgerNoticeText: { flex: 1, color: "#6E5A28", fontSize: 10, lineHeight: 15 },
+  ledgerNoticeText: { flex: 1, color: "#6E5A28", fontSize: 11, lineHeight: 15 },
   dashboardSectionHeading: { marginTop: 25, marginBottom: 5, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   connectionTotal: { color: palette.muted, fontSize: 11, fontWeight: "700" },
   connectionEventRow: { minHeight: 67, flexDirection: "row", alignItems: "center", gap: 11, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },
   connectionEventIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: palette.paleGreen, alignItems: "center", justifyContent: "center" },
   connectionEventCopy: { flex: 1, gap: 4 },
   connectionEventName: { color: palette.ink, fontSize: 13, fontWeight: "700" },
-  connectionEventDate: { color: palette.muted, fontSize: 10 },
+  connectionEventDate: { color: palette.muted, fontSize: 11 },
   dashboardEmpty: { alignItems: "center", gap: 9, paddingVertical: 25, paddingHorizontal: 20 },
   dashboardEmptyText: { color: palette.muted, fontSize: 12, lineHeight: 18, textAlign: "center" },
   dashboardGate: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 26 },
@@ -1969,13 +1763,13 @@ const styles = StyleSheet.create({
   adminPasscodeError: { width: "100%", color: "#B83232", fontSize: 11, marginBottom: 8 },
   adminPasscodeButton: { width: "100%", minHeight: 46, borderRadius: 14, backgroundColor: palette.deepGreen, alignItems: "center", justifyContent: "center", marginTop: 3 },
   adminPasscodeButtonText: { color: palette.white, fontSize: 13, fontWeight: "800" },
-  dashboardGateNotice: { color: palette.muted, fontSize: 10, lineHeight: 15, textAlign: "center", marginTop: 16 },
+  dashboardGateNotice: { color: palette.muted, fontSize: 11, lineHeight: 15, textAlign: "center", marginTop: 16 },
   statusCreateCard: { minHeight: 72, flexDirection: "row", alignItems: "center", gap: 13, borderBottomColor: palette.line, borderBottomWidth: 1 },
   statusCreateIcon: { width: 54, height: 54, borderRadius: 20, backgroundColor: palette.paleGreen, borderWidth: 1, borderColor: "#B9DDBB", alignItems: "center", justifyContent: "center" },
   photoStatusCard: { minHeight: 72, flexDirection: "row", alignItems: "center", gap: 13, borderBottomColor: palette.line, borderBottomWidth: 1 },
   statusPhoto: { width: 52, height: 52, borderRadius: 26 },
   updateCard: { minHeight: 76, flexDirection: "row", alignItems: "center", gap: 13, borderBottomColor: palette.line, borderBottomWidth: 1 },
-  statusTime: { color: "#9AA59F", fontSize: 10 },
+  statusTime: { color: "#9AA59F", fontSize: 11 },
   storyRing: { width: 62, height: 62, borderRadius: 31, borderWidth: 2, borderColor: palette.green, alignItems: "center", justifyContent: "center" },
   updateInfo: { flex: 1, gap: 5 },
   communityCard: { marginTop: 27, minHeight: 82, flexDirection: "row", alignItems: "center", gap: 13, borderBottomColor: palette.line, borderBottomWidth: 1 },
@@ -2002,7 +1796,7 @@ const styles = StyleSheet.create({
   createGroupButton: { height: 48, borderRadius: 14, backgroundColor: palette.deepGreen, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 15 },
   createGroupButtonText: { color: palette.white, fontWeight: "700", fontSize: 13 },
   groupNameInput: { height: 48, borderRadius: 13, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.canvas, paddingHorizontal: 14, fontSize: 14, color: palette.ink },
-  groupInviteHeading: { color: palette.muted, fontSize: 10, fontWeight: "800", letterSpacing: 1, marginTop: 18, marginBottom: 4 },
+  groupInviteHeading: { color: palette.muted, fontSize: 11, fontWeight: "800", letterSpacing: 1, marginTop: 18, marginBottom: 4 },
   groupContacts: { maxHeight: 250 },
   disabledAction: { opacity: 0.4 },
   deleteConfirmButton: { height: 46, borderRadius: 14, backgroundColor: "#B83232", alignItems: "center", justifyContent: "center", marginTop: 18 },
@@ -2017,7 +1811,7 @@ const styles = StyleSheet.create({
   quickReaction: { width: 44, height: 44, borderRadius: 15, backgroundColor: palette.canvas, alignItems: "center", justifyContent: "center" },
   quickReactionText: { fontSize: 22 },
   statusInput: { minHeight: 110, textAlignVertical: "top", backgroundColor: palette.canvas, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, color: palette.ink, fontSize: 15 },
-  statusCounter: { color: palette.muted, fontSize: 10, textAlign: "right", marginTop: 6 },
+  statusCounter: { color: palette.muted, fontSize: 11, textAlign: "right", marginTop: 6 },
   profileSheet: { backgroundColor: palette.white, paddingHorizontal: 22, paddingTop: 12, paddingBottom: 24, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
   profileHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 16 },
   profilePictureButton: { width: 62, height: 62, position: "relative" },
@@ -2032,7 +1826,7 @@ const styles = StyleSheet.create({
   profileInfoRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderColor: palette.line },
   profileInfoText: { flex: 1, color: palette.muted, fontSize: 12, lineHeight: 18 },
   profileActionCopy: { flex: 1, gap: 3 },
-  profileActionDetail: { color: palette.muted, fontSize: 10 },
+  profileActionDetail: { color: palette.muted, fontSize: 11 },
   notificationTestButton: { height: 40, borderRadius: 12, backgroundColor: palette.paleGreen, alignItems: "center", justifyContent: "center", marginVertical: 5 },
   notificationTestText: { color: palette.deepGreen, fontSize: 12, fontWeight: "700" },
 });

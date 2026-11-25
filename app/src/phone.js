@@ -103,10 +103,14 @@ export function normalisePhone(countryCode, input) {
   }
 
   const national = digits;
-  const ok = fits(national);
+  // A number can't start with the home prefix after the country code: "054 123 456" is a
+  // Ghana number with a digit missing, not +233 054 123 456.
+  const ok = fits(national) && !(rule.trunk && national.startsWith(rule.trunk));
   const want = rule.lengths.join(" or ");
   let error = "";
   if (!national) error = "Enter your phone number.";
+  else if (!ok && fits(national))
+    error = `That number looks incomplete: ${rule.name} numbers have ${want} digits after the first ${rule.trunk} (for example ${rule.trunk}${rule.example}).`;
   else if (!ok)
     error = `${rule.name} numbers have ${want} digits after ${countryCode} (for example ${rule.example}). You entered ${national.length}.`;
 
