@@ -14,13 +14,15 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "test:unit": "node --test \"tests/unit/*.test.ts\"",
-    "web:build": "expo export --platform web --output-dir dist",
+    "web:build": "expo export --platform web --output-dir dist --clear",
     "test:e2e": "playwright test",
-    "check": "npm run typecheck && npm run lint && npm run test:unit"
+    "check": "npm run typecheck && npm run lint && npm run test:unit",
+    "test:live": "playwright test --config playwright.live.config.ts"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@supabase/supabase-js": "2.119.0",
     "expo": "~54.0.0",
     "expo-asset": "~12.0.14",
     "expo-audio": "~1.1.1",

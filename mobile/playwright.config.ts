@@ -15,7 +15,7 @@ export default defineConfig({
     trace: "off",
   },
   webServer: {
-    command: "npx expo export --platform web --output-dir dist && node tests/serve.mjs dist 4180",
+    command: "npx expo export --platform web --output-dir dist --clear && node tests/serve.mjs dist 4180",
     url: "http://127.0.0.1:4180",
     timeout: 240_000,
     reuseExistingServer: !process.env.CI,

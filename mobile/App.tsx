@@ -21,11 +21,14 @@ import {
   configureNotifications,
   getNotificationPermission,
   requestNotificationPermission,
+  showMessageNotification,
   sendTestNotification as scheduleTestNotification,
 } from "./notificationService";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
+  AppState,
   BackHandler,
   Image,
   KeyboardAvoidingView,
@@ -46,22 +49,22 @@ import type { Chat, ConnectionEvent, Contact, Message, StatusUpdate } from "./sr
 import { makeSeedChats, makeSeedStatuses, SAMPLE_COMMUNITY_ID, SAMPLE_CONTACTS } from "./src/seed.ts";
 import { loadSaved, saveProfilePhoto, saveState } from "./src/storage.ts";
 import { clock, dayAndClock, dayLabel, formatChatTime, MINUTE } from "./src/time.ts";
+import { palette } from "./src/theme.ts";
+import { friendlyError, LIVE, mediaUrl, uploadMedia } from "./src/backend/api.ts";
+import { useLive } from "./src/backend/useLive.ts";
+import { displayPhone, phoneFromContact } from "./src/phone.ts";
+import { Connecting, SignIn } from "./src/screens/SignIn.tsx";
+
+/** Live mode: pin / archive / mute are kept on this phone, per chat. */
+type ChatPrefs = { pinned?: boolean; archived?: boolean; muted?: boolean };
+const LIVE_PREFS_KEY = "bbchat.live-prefs.v1";
+/** Photos and voice notes in live mode need the backend's storage (see supabase/). */
+const LIVE_MEDIA = false;
+const isDefaultCaption = (m: Message) => Boolean(m.attachmentUri || m.mediaPath) && (m.text === "Photo" || m.text === "📷 Photo");
 
 type Tab = "Chats" | "Updates" | "Communities" | "Dashboard" | "Calls";
 type InboxFilter = "all" | "unread" | "groups" | "archived" | "starred";
 
-const palette = {
-  ink: "#18331D",
-  muted: "#718073",
-  green: "#2EBC3B",
-  deepGreen: "#14581C",
-  cyan: "#35C3D8",
-  amber: "#F4B400",
-  paleGreen: "#EAF7EB",
-  canvas: "#F5F8F3",
-  line: "#E7EDE4",
-  white: "#FFFFFF",
-};
 
 function Avatar({ initials, color, size = 54 }: { initials: string; color: string; size?: number }) {
   return (
@@ -113,6 +116,42 @@ function AudioNote({ uri, fromMe }: { uri: string; fromMe: boolean }) {
   );
 }
 
+/** A short-lived link to a photo or voice note in the backend's storage (live mode). */
+function useMediaUrl(path?: string) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!path) return;
+    let alive = true;
+    mediaUrl(path)
+      .then((u) => {
+        if (alive) setUrl(u);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [path]);
+  return url;
+}
+
+function MessageImage({ uri, path }: { uri?: string; path?: string }) {
+  const remote = useMediaUrl(uri ? undefined : path);
+  const source = uri ?? remote;
+  return source ? (
+    <Image source={{ uri: source }} resizeMode="cover" style={styles.messageImage} accessibilityLabel="Photo" />
+  ) : (
+    <View style={[styles.messageImage, styles.mediaLoading]}>
+      <ActivityIndicator color={palette.deepGreen} />
+    </View>
+  );
+}
+
+function MessageAudio({ uri, path, fromMe }: { uri?: string; path?: string; fromMe: boolean }) {
+  const remote = useMediaUrl(uri ? undefined : path);
+  const source = uri ?? remote;
+  return source ? <AudioNote uri={source} fromMe={fromMe} /> : <ActivityIndicator color={palette.deepGreen} />;
+}
+
 export default function App() {
   const [chats, setChats] = useState<Chat[]>(() => makeSeedChats());
   const [statuses, setStatuses] = useState<StatusUpdate[]>(() => makeSeedStatuses());
@@ -150,6 +189,27 @@ export default function App() {
   const [storageError, setStorageError] = useState<string | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<boolean | null>(null);
   const [importedContactCount, setImportedContactCount] = useState(0);
+  // Live mode (BB-36)
+  const [livePrefs, setLivePrefs] = useState<Record<string, ChatPrefs>>({});
+  const [liveNumber, setLiveNumber] = useState("");
+  const [groupNumbers, setGroupNumbers] = useState("");
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveBusy, setLiveBusy] = useState(false);
+  const [liveName, setLiveName] = useState("");
+  const live = useLive({
+    enabled: LIVE,
+    activeChatId,
+    onError: (text) => setStorageError(text),
+    onIncoming: (chat, message) => {
+      if (livePrefs[chat.id]?.muted || !notificationPermission) return;
+      if (AppState.currentState === "active" && activeChatId === chat.id) return;
+      const title = chat.isGroup && message.senderName ? `${message.senderName} · ${chat.name}` : chat.name;
+      void showMessageNotification(title, message.text, chat.id).catch(() => {});
+    },
+    upload: (chatId, message) =>
+      uploadMedia(chatId, message.clientId!, (message.attachmentUri ?? message.audioUri)!, message.fileMimeType ?? "application/octet-stream"),
+  });
+  const myName = LIVE ? (live.profile?.name ?? "") : profileName;
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const messageScroll = useRef<ScrollView>(null);
   const stickToBottom = useRef(true);
@@ -287,10 +347,37 @@ export default function App() {
     saveQueue.current = saveQueue.current.then(save, save);
   }, [profilePhoto, storageReady, canSave]);
 
-  const activeChat = chats.find((chat) => chat.id === activeChatId);
+  useEffect(() => {
+    if (!LIVE) return;
+    void AsyncStorage.getItem(LIVE_PREFS_KEY)
+      .then((raw) => {
+        const parsed: unknown = raw ? JSON.parse(raw) : null;
+        if (parsed && typeof parsed === "object") setLivePrefs(parsed as Record<string, ChatPrefs>);
+      })
+      .catch(() => {});
+  }, []);
+  const setPref = (chatId: string, patch: ChatPrefs) =>
+    setLivePrefs((current) => {
+      const next = { ...current, [chatId]: { ...current[chatId], ...patch } };
+      void AsyncStorage.setItem(LIVE_PREFS_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  useEffect(() => {
+    setLiveName(live.profile?.name ?? "");
+  }, [live.profile?.name]);
+
+  // In live mode the chats come from the server; pin / archive / mute from this phone.
+  const allChats = useMemo(
+    () => (LIVE ? live.chats.map((chat) => ({ ...chat, ...livePrefs[chat.id] })) : chats),
+    [live.chats, livePrefs, chats],
+  );
+  // Live mode: only address-book contacts with a number can be messaged (no sample people).
+  const pickableContacts = LIVE ? availableContacts.filter((contact) => contact.phoneNumber) : availableContacts;
+
+  const activeChat = allChats.find((chat) => chat.id === activeChatId);
   const visibleChats = useMemo(
     () =>
-      chats
+      allChats
         .filter((chat) => {
           if (inboxFilter === "archived" ? !chat.archived : chat.archived) return false;
           if (inboxFilter === "unread" && chat.unread === 0) return false;
@@ -305,7 +392,7 @@ export default function App() {
           );
         })
         .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.at - a.at),
-    [chats, search, inboxFilter],
+    [allChats, search, inboxFilter],
   );
 
   // Android back button: leave the chat, then go back to the Chats tab, then let Android close the app (BB-24).
@@ -341,7 +428,7 @@ export default function App() {
   };
 
   const openChat = (id: string, name?: string, initials?: string, color?: string) => {
-    const knownChat = chats.find((chat) => chat.id === id);
+    const knownChat = allChats.find((chat) => chat.id === id);
     const knownContact = availableContacts.find((contact) => contact.id === id);
     setConnectionEvents((current) => [
       {
@@ -352,6 +439,14 @@ export default function App() {
       },
       ...current,
     ]);
+    if (LIVE) {
+      setShowContacts(false);
+      setSearch("");
+      setDraft("");
+      setActiveChatId(id);
+      void live.openChat(id);
+      return;
+    }
     setChats((current) => {
       const existing = current.find((chat) => chat.id === id);
       if (existing) {
@@ -381,14 +476,81 @@ export default function App() {
   const sendMessage = () => {
     const text = draft.trim();
     if (!text || !activeChatId) return;
+    if (LIVE) {
+      stickToBottom.current = true;
+      void live.send(activeChatId, { text, replyTo: replyTo?.text });
+      setDraft("");
+      setReplyTo(null);
+      return;
+    }
     const message: Message = { id: newId(), text, at: Date.now(), fromMe: true, replyTo: replyTo?.text };
     appendMessage(activeChatId, message, `You: ${text}`);
     setDraft("");
     setReplyTo(null);
   };
 
+  /** Live mode: start (or reopen) a one-to-one chat with a phone number. */
+  const startLiveChat = async (raw: string) => {
+    const number = phoneFromContact(raw);
+    if (!number.ok) {
+      setLiveError(number.error || "Enter a valid phone number.");
+      return;
+    }
+    setLiveBusy(true);
+    setLiveError(null);
+    try {
+      const chatId = await live.startDirect(number.e164);
+      setLiveNumber("");
+      openChat(chatId, displayPhone(number.e164));
+    } catch (e) {
+      setLiveError(friendlyError(e));
+    } finally {
+      setLiveBusy(false);
+    }
+  };
+
+  const createLiveGroup = async (name: string) => {
+    const picked = pickableContacts.filter((c) => groupMembers.includes(c.id)).map((c) => phoneFromContact(c.phoneNumber ?? ""));
+    const typed = groupNumbers
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => phoneFromContact(s));
+    const bad = typed.find((p) => !p.ok);
+    if (bad) {
+      setLiveError(`Check this number: ${bad.display}. ${bad.error}`);
+      return;
+    }
+    const phones = [...new Set([...picked, ...typed].filter((p) => p.ok).map((p) => p.e164))];
+    if (!phones.length) {
+      setLiveError("Add at least one person’s phone number.");
+      return;
+    }
+    setLiveBusy(true);
+    setLiveError(null);
+    try {
+      const { chatId, missing } = await live.createGroup(name, phones);
+      setGroupName("");
+      setGroupMembers([]);
+      setGroupNumbers("");
+      setShowGroupComposer(false);
+      setInboxFilter("all");
+      setTab("Chats");
+      openChat(chatId, name);
+      if (missing.length) setStorageError(`Not on BBchat yet, so not added: ${missing.map(displayPhone).join(", ")}`);
+    } catch (e) {
+      setLiveError(friendlyError(e));
+    } finally {
+      setLiveBusy(false);
+    }
+  };
+
   const createGroup = () => {
     const name = groupName.trim();
+    if (LIVE) {
+      if (name) void createLiveGroup(name);
+      return;
+    }
     if (!name || groupMembers.length === 0) return;
     const id = newId("group-");
     const members = availableContacts.filter((contact) => groupMembers.includes(contact.id));
@@ -419,8 +581,16 @@ export default function App() {
     setChats((current) => current.map((chat) => (chat.id === chatId ? { ...chat, ...updates } : chat)));
 
   const handleChatAction = (action: "pin" | "archive" | "unread" | "mute" | "delete") => {
-    const chat = chats.find((item) => item.id === chatActionId);
+    const chat = allChats.find((item) => item.id === chatActionId);
     if (!chat) return;
+    if (LIVE) {
+      if (action === "pin") setPref(chat.id, { pinned: !chat.pinned });
+      else if (action === "archive") setPref(chat.id, { archived: !chat.archived });
+      else if (action === "mute") setPref(chat.id, { muted: !chat.muted });
+      else if (action === "unread" && chat.unread > 0) live.markRead(chat.id);
+      setChatActionId(null);
+      return;
+    }
     if (action === "delete") {
       setChatActionId(null);
       setDeleteChatId(chat.id);
@@ -440,8 +610,12 @@ export default function App() {
   const handleMessageAction = (action: "reply" | "react" | "star" | "delete") => {
     if (!messageAction) return;
     const { chatId, messageId } = messageAction;
-    const chat = chats.find((item) => item.id === chatId);
+    const chat = allChats.find((item) => item.id === chatId);
     const message = chat?.messages.find((item) => item.id === messageId);
+    if (LIVE && action !== "reply") {
+      setMessageAction(null);
+      return;
+    }
     if (message && action === "reply") {
       setReplyTo(message);
       setActiveChatId(chatId);
@@ -485,6 +659,19 @@ export default function App() {
       if (result.canceled || !activeChatId) return;
       const photo = result.assets[0];
       if (!photo?.uri) return;
+      if (LIVE) {
+        stickToBottom.current = true;
+        void live.send(activeChatId, {
+          kind: "image",
+          text: draft.trim() || "📷 Photo",
+          attachmentUri: photo.uri,
+          fileMimeType: photo.mimeType ?? "image/jpeg",
+          replyTo: replyTo?.text,
+        });
+        setDraft("");
+        setReplyTo(null);
+        return;
+      }
       const message: Message = {
         id: newId(),
         text: draft.trim() || "Photo",
@@ -509,6 +696,17 @@ export default function App() {
         const uri = recorder.uri;
         await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
         if (!uri || !activeChatId) return;
+        if (LIVE) {
+          stickToBottom.current = true;
+          void live.send(activeChatId, {
+            kind: "voice",
+            text: `🎤 Voice message · ${duration}s`,
+            audioUri: uri,
+            durationMs: duration * 1000,
+            fileMimeType: Platform.OS === "web" ? "audio/webm" : "audio/mp4",
+          });
+          return;
+        }
         const message: Message = { id: newId(), text: "Voice message", at: Date.now(), fromMe: true, audioUri: uri, durationMs: duration * 1000 };
         appendMessage(activeChatId, message, `You: 🎤 Voice message · ${duration}s`);
         return;
@@ -530,7 +728,7 @@ export default function App() {
     const text = statusDraft.trim();
     if (!text) return;
     setStatuses((current) => [
-      { id: newId("status-"), name: profileName.trim() || "You", initials: initialsOf(profileName || "You"), color: "#C9EACB", text, at: Date.now() },
+      { id: newId("status-"), name: myName.trim() || "You", initials: initialsOf(myName || "You"), color: "#C9EACB", text, at: Date.now() },
       ...current,
     ]);
     setStatusDraft("");
@@ -545,8 +743,8 @@ export default function App() {
       setStatuses((current) => [
         {
           id: newId("status-"),
-          name: profileName.trim() || "You",
-          initials: initialsOf(profileName || "You"),
+          name: myName.trim() || "You",
+          initials: initialsOf(myName || "You"),
           color: "#C9EACB",
           text: "Photo update",
           at: Date.now(),
@@ -642,8 +840,13 @@ export default function App() {
       const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       const { latitude, longitude } = location.coords;
       const mapUrl = `https://maps.google.com/?q=${latitude},${longitude}`;
-      const message: Message = { id: newId(), text: "📍 My current location · Open map", at: Date.now(), fromMe: true, locationUri: mapUrl };
-      appendMessage(activeChatId, message, "You: 📍 Location");
+      if (LIVE) {
+        stickToBottom.current = true;
+        void live.send(activeChatId, { kind: "location", text: "📍 My current location · Open map", locationUri: mapUrl });
+      } else {
+        const message: Message = { id: newId(), text: "📍 My current location · Open map", at: Date.now(), fromMe: true, locationUri: mapUrl };
+        appendMessage(activeChatId, message, "You: 📍 Location");
+      }
       setShowAttachmentOptions(false);
     } catch {
       Alert.alert("Location unavailable", "BBchat couldn't get your current location. Check device location settings and try again.");
@@ -687,7 +890,7 @@ export default function App() {
 
   const handleMessageShare = async (action: "copy" | "share") => {
     if (!messageAction) return;
-    const message = chats.find((chat) => chat.id === messageAction.chatId)?.messages.find((item) => item.id === messageAction.messageId);
+    const message = allChats.find((chat) => chat.id === messageAction.chatId)?.messages.find((item) => item.id === messageAction.messageId);
     if (!message) return;
     try {
       if (action === "copy") {
@@ -700,6 +903,22 @@ export default function App() {
       Alert.alert(action === "copy" ? "Couldn't copy message" : "Couldn't share message", "Please try again.");
     } finally {
       setMessageAction(null);
+    }
+  };
+
+  const signOut = async () => {
+    setShowProfile(false);
+    setActiveChatId(null);
+    setTab("Chats");
+    await live.signOut();
+  };
+
+  const saveLiveName = async () => {
+    if (!liveName.trim()) return;
+    try {
+      await live.saveProfile({ name: liveName });
+    } catch (e) {
+      setStorageError(friendlyError(e));
     }
   };
 
@@ -731,7 +950,11 @@ export default function App() {
     <SafeAreaProvider>
       <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
         <StatusBar style="dark" />
-        {activeChat ? (
+        {LIVE && live.status === "loading" ? (
+          <Connecting />
+        ) : LIVE && (live.status !== "signedIn" || !live.profile?.name) ? (
+          <SignIn live={live} />
+        ) : activeChat ? (
           <KeyboardAvoidingView
             style={styles.screen}
             behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -746,7 +969,11 @@ export default function App() {
               <View style={styles.chatHeaderText}>
                 <Text style={styles.chatHeaderName}>{activeChat.name}</Text>
                 <Text style={styles.chatHeaderStatus}>
-                  {activeChat.isGroup ? `${(activeChat.members?.length ?? 0) + 1} members` : "Demo chat on this phone"}
+                  {LIVE
+                    ? activeChat.isGroup
+                      ? activeChat.members ? `${activeChat.members.length} members` : "Group"
+                      : activeChat.phone ? displayPhone(activeChat.phone) : ""
+                    : activeChat.isGroup ? `${(activeChat.members?.length ?? 0) + 1} members` : "Demo chat on this phone"}
                 </Text>
               </View>
               <Pressable accessibilityRole="button" onPress={() => showCallNotice("Video")} style={styles.headerAction} hitSlop={8} accessibilityLabel="Video call">
@@ -777,8 +1004,12 @@ export default function App() {
               }}
             >
               <View style={styles.encryptionNote}>
-                <Ionicons name="phone-portrait-outline" size={12} color="#8A9B92" />
-                <Text style={styles.encryptionText}>Demo: messages stay on this phone and are not sent.</Text>
+                <Ionicons name={LIVE ? "server-outline" : "phone-portrait-outline"} size={12} color="#8A9B92" />
+                <Text style={styles.encryptionText}>
+                  {LIVE
+                    ? "Messages are stored on BBchat’s server so they reach the other person. They are not end-to-end encrypted."
+                    : "Demo: messages stay on this phone and are not sent."}
+                </Text>
               </View>
               {activeChat.messages.map((message, index) => {
                 const day = dayLabel(message.at, now);
@@ -816,12 +1047,15 @@ export default function App() {
                         <View style={styles.documentCopy}><Text style={styles.documentName} numberOfLines={2}>{message.fileName}</Text><Text style={styles.documentHint}>Tap to share file</Text></View>
                         <Ionicons name="share-outline" size={18} color={palette.deepGreen} />
                       </Pressable>
-                    ) : (
-                      <Image source={{ uri: message.attachmentUri }} resizeMode="cover" style={styles.messageImage} />
+                    ) : message.kind === "voice" ? null : (
+                      <MessageImage uri={message.attachmentUri} />
                     )
                   )}
-                  {message.audioUri && <AudioNote uri={message.audioUri} fromMe={message.fromMe} />}
-                  {!message.audioUri && !message.fileName && message.locationUri && (
+                  {!message.attachmentUri && message.kind === "image" && message.mediaPath && <MessageImage path={message.mediaPath} />}
+                  {(message.audioUri || (message.kind === "voice" && message.mediaPath)) && (
+                    <MessageAudio uri={message.audioUri} path={message.mediaPath} fromMe={message.fromMe} />
+                  )}
+                  {!message.audioUri && message.kind !== "voice" && !message.fileName && message.locationUri && (
                     <Pressable accessibilityRole="button"
                       onPress={(event) => {
                         event.stopPropagation();
@@ -831,10 +1065,18 @@ export default function App() {
                       <Text style={[styles.messageText, styles.locationLink]}>{message.text}</Text>
                     </Pressable>
                   )}
-                  {!message.audioUri && !message.fileName && !message.locationUri && !(message.attachmentUri && message.text === "Photo") && (
+                  {!message.audioUri && message.kind !== "voice" && !message.fileName && !message.locationUri && !isDefaultCaption(message) && (
                     <Text style={styles.messageText}>{message.text}</Text>
                   )}
-                  <Text style={styles.messageTime}>{clock(message.at)}</Text>
+                  <Text style={styles.messageTime}>
+                    {clock(message.at)}
+                    {LIVE && message.fromMe ? (message.pending ? " · Sending…" : message.failed ? "" : "  ✓") : ""}
+                  </Text>
+                  {LIVE && message.failed && (
+                    <Pressable accessibilityRole="button" onPress={() => void live.retry(activeChat.id, message)} hitSlop={8}>
+                      <Text style={styles.failedText}>Not sent · Tap to retry</Text>
+                    </Pressable>
+                  )}
                   {Boolean(message.reactions?.length) && (
                     <View style={styles.reactionRow}>
                       {message.reactions?.map((reaction) => <Text key={reaction} style={styles.reactionChip}>{reaction}</Text>)}
@@ -880,8 +1122,8 @@ export default function App() {
                 multiline
                 returnKeyType="default"
               />
-              {draft.trim() ? (
-                <Pressable accessibilityRole="button" style={styles.sendButton} onPress={sendMessage} accessibilityLabel="Send message">
+              {draft.trim() || (LIVE && !LIVE_MEDIA) ? (
+                <Pressable accessibilityRole="button" style={[styles.sendButton, !draft.trim() && styles.disabledAction]} onPress={sendMessage} disabled={!draft.trim()} accessibilityLabel="Send message">
                   <Ionicons name="arrow-up" size={21} color={palette.white} />
                 </Pressable>
               ) : (
@@ -908,7 +1150,17 @@ export default function App() {
             <View style={styles.topBar}>
               <View style={styles.brand}>
                 <BrandMark />
-                <Text style={styles.brandName}>BBchat</Text>
+                <View>
+                  <Text style={styles.brandName}>BBchat</Text>
+                  {LIVE && (
+                    <Text
+                      style={[styles.connectionText, { color: live.connection === "online" ? palette.green : live.connection === "offline" ? palette.danger : palette.muted }]}
+                      accessibilityLiveRegion="polite"
+                    >
+                      {live.connection === "online" ? "Connected" : live.connection === "offline" ? "Offline · retrying" : "Connecting…"}
+                    </Text>
+                  )}
+                </View>
               </View>
               <View style={styles.topActions}>
                 <Pressable accessibilityRole="button"
@@ -928,7 +1180,7 @@ export default function App() {
                 >
                   {profilePhoto
                     ? <Image source={{ uri: profilePhoto }} resizeMode="cover" style={styles.profileAvatarImage} />
-                    : <Text style={styles.profileInitials}>{profileName.trim() ? initialsOf(profileName) : "B"}</Text>}
+                    : <Text style={styles.profileInitials}>{myName.trim() ? initialsOf(myName) : "B"}</Text>}
                 </Pressable>
               </View>
             </View>
@@ -1050,7 +1302,9 @@ export default function App() {
                   ) : (
                     <View style={styles.emptySearch}>
                       <Ionicons name="chatbubble-ellipses-outline" size={28} color="#A1B0A9" />
-                      <Text style={styles.emptyText}>No conversations found</Text>
+                      <Text style={styles.emptyText}>
+                        {LIVE && !allChats.length ? "No chats yet. Tap the pencil to start one with a phone number." : "No conversations found"}
+                      </Text>
                     </View>
                   )}
                 </ScrollView>
@@ -1082,6 +1336,7 @@ export default function App() {
                 }}
                 statuses={statuses}
                 connectionEvents={connectionEvents}
+                now={now}
               />
             )}
             <View style={styles.tabBar}>
@@ -1122,18 +1377,50 @@ export default function App() {
               <View style={styles.sheetHeader}>
                 <View>
                   <Text style={styles.sheetTitle}>Start a conversation</Text>
-                  <Text style={styles.sheetSubtitle}>Pick someone to say hello to</Text>
+                  <Text style={styles.sheetSubtitle}>{LIVE ? "Enter their phone number, or pick a contact" : "Pick someone to say hello to"}</Text>
                 </View>
                 <Pressable accessibilityRole="button" onPress={() => setShowContacts(false)} style={styles.closeButton} accessibilityLabel="Close">
                   <Ionicons name="close" size={21} color={palette.ink} />
                 </Pressable>
               </View>
+              {LIVE && (
+                <>
+                  <View style={styles.liveNumberRow}>
+                    <TextInput
+                      value={liveNumber}
+                      onChangeText={(text) => {
+                        setLiveNumber(text);
+                        setLiveError(null);
+                      }}
+                      placeholder="Phone number, e.g. 024 123 4567"
+                      accessibilityLabel="Phone number to chat with"
+                      placeholderTextColor="#94A09A"
+                      style={styles.liveNumberInput}
+                      keyboardType="phone-pad"
+                      onSubmitEditing={() => void startLiveChat(liveNumber)}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      style={[styles.liveNumberButton, (liveBusy || !liveNumber.trim()) && styles.disabledAction]}
+                      disabled={liveBusy || !liveNumber.trim()}
+                      onPress={() => void startLiveChat(liveNumber)}
+                    >
+                      <Text style={styles.createGroupButtonText}>{liveBusy ? "…" : "Chat"}</Text>
+                    </Pressable>
+                  </View>
+                  {liveError && (
+                    <Text style={styles.liveSheetError} accessibilityRole="alert">
+                      {liveError}
+                    </Text>
+                  )}
+                </>
+              )}
               <ScrollView>
-                {availableContacts.map((contact) => (
+                {pickableContacts.map((contact) => (
                   <Pressable accessibilityRole="button"
                     key={contact.id}
                     style={styles.contactRow}
-                    onPress={() => openChat(contact.id, contact.name, contact.initials, contact.color)}
+                    onPress={() => (LIVE ? void startLiveChat(contact.phoneNumber ?? "") : openChat(contact.id, contact.name, contact.initials, contact.color))}
                     accessibilityLabel={`Chat with ${contact.name}`}
                   >
                     <Avatar initials={contact.initials} color={contact.color} size={48} />
@@ -1177,8 +1464,27 @@ export default function App() {
               </View>
               <TextInput value={groupName} onChangeText={setGroupName} placeholder="Group name" accessibilityLabel="Group name" placeholderTextColor="#94A09A" style={styles.groupNameInput} maxLength={40} />
               <Text style={styles.groupInviteHeading}>ADD MEMBERS</Text>
+              {LIVE && (
+                <TextInput
+                  value={groupNumbers}
+                  onChangeText={(text) => {
+                    setGroupNumbers(text);
+                    setLiveError(null);
+                  }}
+                  placeholder="Phone numbers, separated by commas"
+                  accessibilityLabel="Phone numbers of the people to add"
+                  placeholderTextColor="#94A09A"
+                  style={styles.groupNameInput}
+                  keyboardType="phone-pad"
+                />
+              )}
+              {LIVE && liveError && (
+                <Text style={styles.liveSheetError} accessibilityRole="alert">
+                  {liveError}
+                </Text>
+              )}
               <ScrollView style={styles.groupContacts}>
-                {availableContacts.map((contact) => {
+                {pickableContacts.map((contact) => {
                   const selected = groupMembers.includes(contact.id);
                   return (
                     <Pressable
@@ -1196,11 +1502,13 @@ export default function App() {
                 })}
               </ScrollView>
               <Pressable accessibilityRole="button"
-                style={[styles.createGroupButton, (!groupName.trim() || groupMembers.length === 0) && styles.disabledAction]}
-                disabled={!groupName.trim() || groupMembers.length === 0}
+                style={[styles.createGroupButton, (!groupName.trim() || (groupMembers.length === 0 && !groupNumbers.trim()) || liveBusy) && styles.disabledAction]}
+                disabled={!groupName.trim() || (groupMembers.length === 0 && !groupNumbers.trim()) || liveBusy}
                 onPress={createGroup}
               >
-                <Text style={styles.createGroupButtonText}>Create group · {groupMembers.length} selected</Text>
+                <Text style={styles.createGroupButtonText}>
+                  {liveBusy ? "Creating…" : LIVE ? "Create group" : `Create group · ${groupMembers.length} selected`}
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -1208,17 +1516,23 @@ export default function App() {
         <Modal visible={showAttachmentOptions} animationType="fade" transparent onRequestClose={() => setShowAttachmentOptions(false)}>
           <View style={styles.modalBackdrop}>
             <View style={styles.actionSheet}>
-              <Text style={styles.sheetTitle}>Share a photo</Text>
-              <Text style={styles.sheetSubtitle}>Send a picture in this conversation</Text>
-              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendPhoto(false)}>
-                <Ionicons name="images" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Choose from library</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendPhoto(true)}>
-                <Ionicons name="camera" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Take a photo</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendDocument()}>
-                <Ionicons name="document-attach-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Share a document</Text>
-              </Pressable>
+              <Text style={styles.sheetTitle}>{LIVE && !LIVE_MEDIA ? "Share" : "Share a photo"}</Text>
+              <Text style={styles.sheetSubtitle}>{LIVE && !LIVE_MEDIA ? "Send your location in this conversation" : "Send a picture in this conversation"}</Text>
+              {(!LIVE || LIVE_MEDIA) && (
+                <>
+                  <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendPhoto(false)}>
+                    <Ionicons name="images" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Choose from library</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendPhoto(true)}>
+                    <Ionicons name="camera" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Take a photo</Text>
+                  </Pressable>
+                </>
+              )}
+              {!LIVE && (
+                <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendDocument()}>
+                  <Ionicons name="document-attach-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Share a document</Text>
+                </Pressable>
+              )}
               <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void sendLocation()}>
                 <Ionicons name="location-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Share current location</Text>
               </Pressable>
@@ -1230,7 +1544,7 @@ export default function App() {
           <View style={styles.modalBackdrop}>
             <View style={styles.actionSheet}>
               {(() => {
-                const selectedChat = chats.find((chat) => chat.id === chatActionId);
+                const selectedChat = allChats.find((chat) => chat.id === chatActionId);
                 if (!selectedChat) return null;
                 return (
                   <>
@@ -1244,18 +1558,22 @@ export default function App() {
                       <Ionicons name={selectedChat.archived ? "archive-outline" : "archive"} size={20} color={palette.deepGreen} />
                       <Text style={styles.actionText}>{selectedChat.archived ? "Move to inbox" : "Archive chat"}</Text>
                     </Pressable>
-                    <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleChatAction("unread")}>
-                      <Ionicons name="mail-unread-outline" size={20} color={palette.deepGreen} />
-                      <Text style={styles.actionText}>{selectedChat.unread ? "Mark as read" : "Mark as unread"}</Text>
-                    </Pressable>
+                    {(!LIVE || selectedChat.unread > 0) && (
+                      <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleChatAction("unread")}>
+                        <Ionicons name="mail-unread-outline" size={20} color={palette.deepGreen} />
+                        <Text style={styles.actionText}>{selectedChat.unread ? "Mark as read" : "Mark as unread"}</Text>
+                      </Pressable>
+                    )}
                     <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleChatAction("mute")}>
                       <Ionicons name={selectedChat.muted ? "volume-high-outline" : "volume-mute-outline"} size={20} color={palette.deepGreen} />
                       <Text style={styles.actionText}>{selectedChat.muted ? "Unmute notifications" : "Mute notifications"}</Text>
                     </Pressable>
-                    <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleChatAction("delete")}>
-                      <Ionicons name="trash-outline" size={20} color="#B83232" />
-                      <Text style={[styles.actionText, styles.destructiveText]}>Delete conversation</Text>
-                    </Pressable>
+                    {!LIVE && (
+                      <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleChatAction("delete")}>
+                        <Ionicons name="trash-outline" size={20} color="#B83232" />
+                        <Text style={[styles.actionText, styles.destructiveText]}>Delete conversation</Text>
+                      </Pressable>
+                    )}
                   </>
                 );
               })()}
@@ -1288,6 +1606,7 @@ export default function App() {
           <View style={styles.modalBackdrop}>
             <View style={styles.actionSheet}>
               <Text style={styles.sheetTitle}>Message options</Text>
+              {!LIVE && (
               <View style={styles.quickReactions}>
                 {["❤️", "😂", "👍", "😮", "🙏"].map((emoji) => (
                   <Pressable accessibilityRole="button"
@@ -1312,11 +1631,12 @@ export default function App() {
                   </Pressable>
                 ))}
               </View>
+              )}
               <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleMessageAction("reply")}><Ionicons name="return-up-back" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Reply</Text></Pressable>
               <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void handleMessageShare("copy")}><Ionicons name="copy-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Copy text</Text></Pressable>
               <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void handleMessageShare("share")}><Ionicons name="share-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Share</Text></Pressable>
-              <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleMessageAction("star")}><Ionicons name="star-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Star / unstar</Text></Pressable>
-              {messageAction && chats.find((chat) => chat.id === messageAction.chatId)?.messages.find((message) => message.id === messageAction.messageId)?.fromMe && (
+              {!LIVE && <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleMessageAction("star")}><Ionicons name="star-outline" size={20} color={palette.deepGreen} /><Text style={styles.actionText}>Star / unstar</Text></Pressable>}
+              {!LIVE && messageAction && chats.find((chat) => chat.id === messageAction.chatId)?.messages.find((message) => message.id === messageAction.messageId)?.fromMe && (
                 <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleMessageAction("delete")}><Ionicons name="trash-outline" size={20} color="#B83232" /><Text style={[styles.actionText, styles.destructiveText]}>Delete message</Text></Pressable>
               )}
               <Pressable accessibilityRole="button" style={styles.cancelAction} onPress={() => setMessageAction(null)}><Text style={styles.cancelActionText}>Cancel</Text></Pressable>
@@ -1345,13 +1665,13 @@ export default function App() {
                   <View style={styles.profilePicture}>
                     {profilePhoto
                       ? <Image source={{ uri: profilePhoto }} resizeMode="cover" style={styles.profilePictureImage} />
-                      : <Text style={styles.profilePictureInitial}>B</Text>}
+                      : <Text style={styles.profilePictureInitial}>{myName.trim() ? initialsOf(myName) : "B"}</Text>}
                   </View>
                   <View style={styles.profileCameraBadge}><Ionicons name="camera" size={13} color={palette.white} /></View>
                 </Pressable>
                 <View style={styles.profileHeaderCopy}>
-                  <Text style={styles.sheetTitle}>{profileName.trim() || "Your BBchat"}</Text>
-                  <Text style={styles.sheetSubtitle}>This phone · local profile</Text>
+                  <Text style={styles.sheetTitle}>{myName.trim() || "Your BBchat"}</Text>
+                  <Text style={styles.sheetSubtitle}>{LIVE && live.profile ? displayPhone(live.profile.phone) : "This phone · local profile"}</Text>
                   <Pressable accessibilityRole="button" onPress={() => void pickProfilePhoto()} accessibilityLabel="Change profile picture">
                     <Text style={styles.profilePhotoAction}>{profilePhoto ? "Change profile picture" : "Add a profile picture"}</Text>
                   </Pressable>
@@ -1363,16 +1683,32 @@ export default function App() {
                 )}
               </View>
               <TextInput
-                value={profileName}
-                onChangeText={setProfileName}
+                value={LIVE ? liveName : profileName}
+                onChangeText={LIVE ? setLiveName : setProfileName}
+                onEndEditing={LIVE ? () => void saveLiveName() : undefined}
+                onSubmitEditing={LIVE ? () => void saveLiveName() : undefined}
                 placeholder="Your name"
                 accessibilityLabel="Your name"
                 placeholderTextColor="#94A09A"
                 style={styles.groupNameInput}
                 maxLength={40}
               />
-              <View style={styles.profileInfoRow}><Ionicons name="shield-checkmark-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>Demo: your chats are stored on this phone and messages are not sent. No account is connected.</Text></View>
-              <View style={styles.profileInfoRow}><Ionicons name="images-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>Photos, voice notes and files point to temporary copies on this phone and may disappear when it clears space.</Text></View>
+              {LIVE ? (
+                <>
+                  {liveName.trim() !== (live.profile?.name ?? "") && (
+                    <Pressable accessibilityRole="button" style={styles.notificationTestButton} onPress={() => void saveLiveName()}>
+                      <Text style={styles.notificationTestText}>Save name</Text>
+                    </Pressable>
+                  )}
+                  <View style={styles.profileInfoRow}><Ionicons name="server-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>Signed in. Your chats are stored on BBchat’s server so they reach people on their phones and on the web. They are not end-to-end encrypted.</Text></View>
+                  <View style={styles.profileInfoRow}><Ionicons name="image-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>Your profile picture stays on this phone; others see your initials.</Text></View>
+                </>
+              ) : (
+                <>
+                  <View style={styles.profileInfoRow}><Ionicons name="shield-checkmark-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>Demo: your chats are stored on this phone and messages are not sent. No account is connected.</Text></View>
+                  <View style={styles.profileInfoRow}><Ionicons name="images-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>Photos, voice notes and files point to temporary copies on this phone and may disappear when it clears space.</Text></View>
+                </>
+              )}
               <Pressable accessibilityRole="button" style={styles.profileInfoRow} onPress={() => void enableNotifications()}>
                 <Ionicons name="notifications-outline" size={20} color={palette.deepGreen} />
                 <View style={styles.profileActionCopy}>
@@ -1386,7 +1722,12 @@ export default function App() {
                   <Text style={styles.notificationTestText}>Send test notification</Text>
                 </Pressable>
               )}
-              <View style={styles.profileInfoRow}><Ionicons name="cloud-offline-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>Remote push and message sync need a server and push credentials.</Text></View>
+              <View style={styles.profileInfoRow}><Ionicons name="cloud-offline-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>{LIVE ? "New messages show a notification while BBchat is open. Alerts when it is closed need push set up (coming later)." : "Remote push and message sync need a server and push credentials."}</Text></View>
+              {LIVE && (
+                <Pressable accessibilityRole="button" style={styles.signOutButton} onPress={() => void signOut()}>
+                  <Text style={styles.signOutText}>Sign out</Text>
+                </Pressable>
+              )}
               <Pressable accessibilityRole="button" style={styles.cancelAction} onPress={() => setShowProfile(false)}><Text style={styles.cancelActionText}>Close</Text></Pressable>
             </View>
           </View>
@@ -1405,7 +1746,9 @@ function TabContent({
   onOpenChat,
   statuses,
   connectionEvents,
+  now,
 }: {
+  now: number;
   tab: Exclude<Tab, "Chats">;
   onStartChat: () => void;
   onCreateGroup: () => void;
@@ -1424,6 +1767,7 @@ function TabContent({
         <Text style={styles.pageTitle}>Little life</Text>
         <Text style={styles.pageTitle}>updates.</Text>
         <Text style={styles.pageSubtitle}>A few moments from your friends.</Text>
+        {LIVE && <Text style={[styles.liveNote, styles.liveNoteInPage]}>Preview: status updates stay on this phone for now. Sharing them with your contacts is coming later.</Text>}
         <Text style={[styles.sectionTitle, styles.secondaryHeading]}>RECENT UPDATES</Text>
         <Pressable accessibilityRole="button" style={styles.statusCreateCard} onPress={onCreateStatus}>
           <View style={styles.statusCreateIcon}><Ionicons name="add" size={22} color={palette.deepGreen} /></View>
@@ -1439,7 +1783,7 @@ function TabContent({
           <Pressable accessibilityRole="button"
             key={status.id}
             style={styles.updateCard}
-            onPress={() => Alert.alert(status.name, `${status.text}\n\n${dayAndClock(status.at)}`)}
+            onPress={() => Alert.alert(status.name, `${status.text}\n\n${dayAndClock(status.at, now)}`)}
           >
             <View style={styles.storyRing}>
               {status.attachmentUri
@@ -1449,7 +1793,7 @@ function TabContent({
             <View style={styles.updateInfo}>
               <Text style={styles.chatName}>{status.name}</Text>
               <Text style={styles.chatPreview} numberOfLines={1}>{status.text}</Text>
-              <Text style={styles.statusTime}>{dayAndClock(status.at)}</Text>
+              <Text style={styles.statusTime}>{dayAndClock(status.at, now)}</Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color="#A2ADA8" />
           </Pressable>
@@ -1462,6 +1806,7 @@ function TabContent({
       <View style={styles.secondaryPage}>
         <Text style={styles.pageTitle}>Better together.</Text>
         <Text style={styles.pageSubtitle}>Bring your favorite groups into one place.</Text>
+        {!LIVE && (
         <Pressable accessibilityRole="button" style={styles.communityCard} onPress={() => onOpenChat(SAMPLE_COMMUNITY_ID)}>
           <View style={[styles.communityIcon, { backgroundColor: "#E9DFF6" }]}>
             <Ionicons name="storefront" size={24} color="#7657A4" />
@@ -1472,6 +1817,7 @@ function TabContent({
           </View>
           <Ionicons name="chevron-forward" size={18} color="#A2ADA8" />
         </Pressable>
+        )}
         <Pressable accessibilityRole="button" style={styles.outlineAction} onPress={onCreateGroup}>
           <Ionicons name="people" size={19} color={palette.deepGreen} />
           <Text style={styles.outlineActionText}>Create a group</Text>
@@ -1702,6 +2048,17 @@ const styles = StyleSheet.create({
   dayDivider: { alignSelf: "center", backgroundColor: "rgba(255,255,255,0.92)", borderRadius: 9, paddingHorizontal: 10, paddingVertical: 4, marginVertical: 8 },
   dayDividerText: { color: "#5F6F67", fontSize: 11, fontWeight: "700" },
   senderName: { color: palette.deepGreen, fontSize: 12, fontWeight: "800", marginBottom: 2 },
+  mediaLoading: { alignItems: "center", justifyContent: "center", backgroundColor: palette.paleGreen },
+  failedText: { color: palette.danger, fontSize: 12, fontWeight: "700", marginTop: 4, alignSelf: "flex-end" },
+  connectionText: { fontSize: 11, fontWeight: "700", marginTop: -2 },
+  liveSheetError: { color: palette.danger, fontSize: 13, marginTop: 8 },
+  liveNumberRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6, marginBottom: 6 },
+  liveNumberInput: { flex: 1, height: 48, borderRadius: 14, backgroundColor: palette.canvas, borderWidth: 1, borderColor: palette.line, paddingHorizontal: 13, fontSize: 15, color: palette.ink },
+  liveNumberButton: { height: 48, paddingHorizontal: 16, borderRadius: 14, backgroundColor: palette.deepGreen, alignItems: "center", justifyContent: "center" },
+  liveNoteInPage: { marginHorizontal: 0 },
+  liveNote: { marginHorizontal: 22, marginTop: 12, padding: 11, borderRadius: 12, backgroundColor: "#FFF4D8", color: "#795400", fontSize: 12, lineHeight: 17 },
+  signOutButton: { marginTop: 10, height: 46, borderRadius: 14, borderWidth: 1, borderColor: "#E9C3C3", alignItems: "center", justifyContent: "center" },
+  signOutText: { color: palette.danger, fontSize: 14, fontWeight: "800" },
   messageTime: { alignSelf: "flex-end", color: "#88968F", fontSize: 11, marginTop: 4 },
   starredIndicator: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 4 },
   starredIndicatorText: { color: palette.muted, fontSize: 11 },

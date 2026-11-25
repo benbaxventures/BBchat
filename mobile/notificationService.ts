@@ -11,3 +11,7 @@ export async function requestNotificationPermission() {
 export async function sendTestNotification() {
   throw new Error("On-device notifications are only available in native builds.");
 }
+
+export async function showMessageNotification(_title: string, _body: string, _chatId: string) {
+  // The web build has no notifications; the unread badge shows new messages.
+}

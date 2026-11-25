@@ -10,3 +10,5 @@ web-build/
 dist-live/
 playwright-report/
 test-results/
+playwright-report-live/
+.env*.local

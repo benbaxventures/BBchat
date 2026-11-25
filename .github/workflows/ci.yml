@@ -3,8 +3,8 @@
 # unit tests, production build, then browser smoke tests (phone + desktop).
 # Mobile job (BB-33): the Expo app's type check, lint, unit tests and browser smoke tests on
 # its web build (the same React Native code as the iOS and Android apps).
-# Backend job: starts the local Supabase stack in Docker, runs the database tests and a
-# two-person live chat test in the browser.
+# Backend job: starts the local Supabase stack in Docker, runs the database tests, a
+# two-person live chat test in the web app, and a live chat between the mobile app and the web app.
 name: CI
 
 on:
@@ -110,6 +110,13 @@ jobs:
       - name: Two-person live chat test
         run: npm run test:live
         working-directory: app
+      - run: npm ci
+        working-directory: mobile
+      - name: Live chat between the mobile app and the web app
+        run: npm run test:live
+        working-directory: mobile
+        env:
+          EXPO_NO_TELEMETRY: "1"
       - name: Backend logs when something fails
         if: failure()
         working-directory: supabase/local
@@ -119,5 +126,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report-live
-          path: app/playwright-report-live
+          path: |
+            app/playwright-report-live
+            mobile/playwright-report-live
           retention-days: 14

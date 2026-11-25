@@ -366,7 +366,7 @@ Review date: 2026-11-25 · Scope: the Expo / React Native app from the branch `b
 | 33 | BB-33 | 🟢 | No lint, tests or CI for the mobile app | M | [x] 2026-11-25 |
 | 34 | BB-34 | 🟢 | Keyboard may cover the message box on Android (check on a device) | S | [ ] needs a device |
 | 35 | BB-35 | 🟢 | App ID `com.bbchat.app`: decide before the first store upload | S | [ ] decision for BENBAX |
-| 36 | BB-36 | 🟢 | Messages never leave the phone (no backend) | L | [ ] |
+| 36 | BB-36 | 🟢 | Messages never leave the phone (no backend) | L | [x] 2026-11-25 |
 
 ### BB-21 — Saved chats that can't be read are replaced by the sample chats · 🔴 · S
 
@@ -483,6 +483,8 @@ Expo SDK 54 always draws Android apps edge to edge, and `KeyboardAvoidingView` h
 `app.json` uses `com.bbchat.app` for both stores. An app ID can never change after the first upload, and this one implies owning the domain bbchat.app. **Decision for BENBAX:** keep it, or use one based on a domain BENBAX owns, e.g. `com.benbaxco.bbchat`. Not changed.
 
 ### BB-36 — Messages never leave the phone · 🟢 · L
+
+> ✅ **Fixed 2026-11-25 (live mode).** Built with `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`, the app uses the same backend as the web app ([mobile/src/backend/](mobile/src/backend/)): phone + SMS-code sign-in and name ([mobile/src/screens/SignIn.tsx](mobile/src/screens/SignIn.tsx)), chats started by number or from the address book, groups from numbers, live messages with Sending… / ✓ / Not sent · Tap to retry, replies, location, unread counts, a notification while open, catch-up after being offline, sign out. Pin / archive / mute stay on the phone; status updates are marked as a preview; demo-only actions (reactions, stars, delete) are hidden. Tested end to end: `npm run test:live` in `mobile/` has a person on the phone app and a person on the web app chat one-to-one and in a group (also in CI). Photos and voice notes follow with storage (BB-29).
 
 The mobile app is on-device only. **Fix:** connect it to the same Supabase backend as the web app (live mode), so a person on the phone app and a person on the web app can chat.
 

@@ -39,3 +39,11 @@ export function sendTestNotification() {
     trigger: null,
   });
 }
+
+/** A new message while BBchat is in the background or showing another chat. */
+export function showMessageNotification(title: string, body: string, chatId: string) {
+  return Notifications.scheduleNotificationAsync({
+    content: { title, body, data: { type: "message", chatId } },
+    trigger: null,
+  });
+}
