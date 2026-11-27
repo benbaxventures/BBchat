@@ -139,6 +139,9 @@ test("a phone and the web chat live, one-to-one and in a group", async ({ browse
   await akosua.waitForTimeout(1600);
   await visible(akosua.getByRole("button", { name: "Stop and send voice note" })).click();
   await expect(yaw.getByRole("button", { name: "Play voice message" }).last()).toBeVisible({ timeout: 15_000 });
+  // Its length comes from the message: a browser recording (WebM) can't tell the phone's player how long it is.
+  await expect(yaw.getByText(/^0:0[1-3]$/).last()).toBeVisible();
+  await expect(yaw.getByText(/Infinity|NaN/)).toHaveCount(0);
   await yaw.getByRole("button", { name: "Record voice message" }).click();
   await yaw.waitForTimeout(1600);
   await yaw.getByRole("button", { name: "Stop recording voice message" }).click();

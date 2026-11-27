@@ -91,3 +91,15 @@ export function fromLegacyTime(label: string, now = Date.now()): number {
   if (daysBack === 0 && t > now) t = atClock(1, hour, minute, now);
   return t;
 }
+
+/**
+ * A voice note's length as "0:07". Uses the length saved with the message when there is one; otherwise
+ * the player's. Browser recordings (WebM) often report an endless length (Infinity), so a length that
+ * isn't a real number shows nothing rather than "Infinity:NaN".
+ */
+export function voiceLength(savedMs: number | undefined, playerSeconds: number | undefined): string | null {
+  const seconds = savedMs && savedMs > 0 ? savedMs / 1000 : playerSeconds;
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return null;
+  const s = Math.max(1, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { atClock, dayLabel, daysAgo, formatChatTime, fromLegacyTime } from "../../src/time.ts";
+import { atClock, dayLabel, daysAgo, formatChatTime, fromLegacyTime, voiceLength } from "../../src/time.ts";
 
 process.env.TZ = "Africa/Accra"; // same dates on every machine
 
@@ -39,4 +39,14 @@ test("labels saved by the first version become timestamps", () => {
   assert.equal(fromLegacyTime("Now", NOW), NOW);
   assert.equal(fromLegacyTime("Just now", NOW), NOW);
   assert.equal(fromLegacyTime("something odd", NOW), NOW);
+});
+
+test("voice note length: saved length first, never Infinity:NaN", () => {
+  assert.equal(voiceLength(7200, undefined), "0:07");
+  assert.equal(voiceLength(undefined, 65.4), "1:05");
+  assert.equal(voiceLength(2000, Infinity), "0:02"); // a WebM from the web app: the player can't tell its length
+  assert.equal(voiceLength(undefined, Infinity), null);
+  assert.equal(voiceLength(undefined, NaN), null);
+  assert.equal(voiceLength(undefined, 0), null); // not loaded yet
+  assert.equal(voiceLength(300, undefined), "0:01");
 });

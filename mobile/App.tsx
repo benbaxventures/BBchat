@@ -48,7 +48,7 @@ import { initialsOf, newId } from "./src/model.ts";
 import type { Chat, ConnectionEvent, Contact, Message, StatusUpdate } from "./src/model.ts";
 import { makeSeedChats, makeSeedStatuses, SAMPLE_COMMUNITY_ID, SAMPLE_CONTACTS } from "./src/seed.ts";
 import { loadSaved, saveProfilePhoto, saveState } from "./src/storage.ts";
-import { clock, dayAndClock, dayLabel, formatChatTime, MINUTE } from "./src/time.ts";
+import { clock, dayAndClock, dayLabel, formatChatTime, MINUTE, voiceLength } from "./src/time.ts";
 import { palette } from "./src/theme.ts";
 import { friendlyError, LIVE, mediaUrl, uploadMedia } from "./src/backend/api.ts";
 import { useLive } from "./src/backend/useLive.ts";
@@ -96,10 +96,10 @@ const LogoPattern = React.memo(function LogoPattern() {
   );
 });
 
-function AudioNote({ uri, fromMe }: { uri: string; fromMe: boolean }) {
+function AudioNote({ uri, fromMe, durationMs }: { uri: string; fromMe: boolean; durationMs?: number }) {
   const player = useAudioPlayer(uri);
   const status = useAudioPlayerStatus(player);
-  const duration = Math.max(1, Math.round(status.duration));
+  const length = voiceLength(durationMs, status.duration);
   return (
     <Pressable accessibilityRole="button"
       style={styles.audioNote}
@@ -117,7 +117,7 @@ function AudioNote({ uri, fromMe }: { uri: string; fromMe: boolean }) {
         {Array.from({ length: 19 }, (_, index) => (
           <View key={index} style={[styles.audioWaveBar, { height: 7 + ((index * 7) % 12) }]} />
         ))}
-        <Text style={styles.audioDuration}>{Math.floor(duration / 60)}:{String(duration % 60).padStart(2, "0")}</Text>
+        {length && <Text style={styles.audioDuration}>{length}</Text>}
       </View>
     </Pressable>
   );
@@ -153,10 +153,10 @@ function MessageImage({ uri, path }: { uri?: string; path?: string }) {
   );
 }
 
-function MessageAudio({ uri, path, fromMe }: { uri?: string; path?: string; fromMe: boolean }) {
+function MessageAudio({ uri, path, fromMe, durationMs }: { uri?: string; path?: string; fromMe: boolean; durationMs?: number }) {
   const remote = useMediaUrl(uri ? undefined : path);
   const source = uri ?? remote;
-  return source ? <AudioNote uri={source} fromMe={fromMe} /> : <ActivityIndicator color={palette.deepGreen} />;
+  return source ? <AudioNote uri={source} fromMe={fromMe} durationMs={durationMs} /> : <ActivityIndicator color={palette.deepGreen} />;
 }
 
 export default function App() {
@@ -1060,7 +1060,7 @@ export default function App() {
                   )}
                   {!message.attachmentUri && message.kind === "image" && message.mediaPath && <MessageImage path={message.mediaPath} />}
                   {(message.audioUri || (message.kind === "voice" && message.mediaPath)) && (
-                    <MessageAudio uri={message.audioUri} path={message.mediaPath} fromMe={message.fromMe} />
+                    <MessageAudio uri={message.audioUri} path={message.mediaPath} fromMe={message.fromMe} durationMs={message.durationMs} />
                   )}
                   {!message.audioUri && message.kind !== "voice" && !message.fileName && message.locationUri && (
                     <Pressable accessibilityRole="button"
