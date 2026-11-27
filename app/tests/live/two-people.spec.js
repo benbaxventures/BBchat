@@ -59,7 +59,7 @@ test("two people chat live; outsiders see nothing", async ({ browser }) => {
   // Ama starts a chat with Kofi by phone number and says hello
   await ama.getByLabel(/THEIR PHONE NUMBER/).fill("020 000 0002");
   await ama.getByRole("button", { name: "Start chat" }).click();
-  await expect(visible(ama.getByText("+233200000002"))).toBeVisible();
+  await expect(visible(ama.getByText("+233 20 000 0002"))).toBeVisible();
   const hello = `Hello Kofi, from Ama (${run})`;
   await send(ama, hello);
   await expect(visible(ama.locator("section").getByText(hello))).toBeVisible();
