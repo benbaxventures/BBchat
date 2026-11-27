@@ -1,7 +1,7 @@
 // BB-17: phone numbers become one standard form (E.164). Run: npm run test:unit
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalisePhone, otpDigits } from "../../src/phone.js";
+import { displayPhone, normalisePhone, otpDigits } from "../../src/phone.js";
 
 test("Ghana: the leading 0 is dropped after +233", () => {
   const r = normalisePhone("+233", "0541234567");
@@ -67,4 +67,11 @@ test("OTP digits come out of pasted text", () => {
   ]);
   assert.deepEqual(otpDigits("12345678"), ["1", "2", "3", "4", "5", "6"]);
   assert.deepEqual(otpDigits("no digits"), []);
+});
+
+test("a stored number is shown spaced, as people write it", () => {
+  assert.equal(displayPhone("+233200000004"), "+233 20 000 0004");
+  assert.equal(displayPhone("+2348031234567"), "+234 803 123 4567");
+  assert.equal(displayPhone("+999123"), "+999123");
+  assert.equal(displayPhone(""), "");
 });

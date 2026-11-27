@@ -123,6 +123,16 @@ export function normalisePhone(countryCode, input) {
   };
 }
 
+/** "+233241234567" → "+233 24 123 4567" (unknown country codes are left as they are). */
+export function displayPhone(e164) {
+  if (!e164) return "";
+  const code = Object.keys(PHONE_RULES)
+    .sort((a, b) => b.length - a.length)
+    .find((c) => e164.startsWith(c));
+  if (!code) return e164;
+  return `${code} ${group(e164.slice(code.length), PHONE_RULES[code].groups)}`;
+}
+
 /** Split pasted or auto-filled text into one-time-code digits (at most `size`). */
 export function otpDigits(text, size = 6) {
   return onlyDigits(text).slice(0, size).split("");

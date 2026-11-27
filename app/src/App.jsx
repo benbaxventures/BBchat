@@ -3,7 +3,12 @@ import React, { Fragment } from "react";
 import logoUrl from "./assets/benbax-logo-288.webp";
 import logoSmallUrl from "./assets/benbax-logo-64.png";
 import { loadSaved, saveState, clearSaved } from "./storage.js";
-import { normalisePhone, otpDigits, PHONE_RULES } from "./phone.js";
+import {
+  displayPhone,
+  normalisePhone,
+  otpDigits,
+  PHONE_RULES,
+} from "./phone.js";
 import {
   atClock,
   clock,
@@ -303,7 +308,9 @@ export default function App({ onReset }) {
     hiddenAt = React.useRef(0),
     newUserTracked = React.useRef(false),
     otpRefs = React.useRef([]),
+    // The chat is drawn twice (laptop and phone layouts, one hidden): one list each.
     messagesRef = React.useRef(null),
+    phoneMessagesRef = React.useRef(null),
     // BB-17: the number as it will be verified (+233 without the leading 0).
     phoneInfo = normalisePhone(country.c, phone),
     notificationsOn = notifications && notifPerm === "granted";
@@ -358,10 +365,8 @@ export default function App({ onReset }) {
       if (resendSeconds === 0) setCanResend(true);
     }, [screen, resendSeconds]),
     React.useEffect(() => {
-      messagesRef.current?.scrollTo({
-        top: messagesRef.current.scrollHeight,
-        behavior: "smooth",
-      });
+      for (const list of [messagesRef.current, phoneMessagesRef.current])
+        list?.scrollTo({ top: list.scrollHeight, behavior: "smooth" });
     }, [activeChat?.messages, isTyping, activeChatId]),
     React.useEffect(() => {
       if (toast) {
@@ -1486,7 +1491,7 @@ export default function App({ onReset }) {
       {PageShell({
         children: (
           <div className="min-h-[100dvh] bg-[#0a1931] lg:p-3">
-            <div className="max-w-[1480px] mx-auto bg-[var(--surface)] lg:rounded-[24px] overflow-hidden shadow-2xl flex flex-col min-h-[100dvh] lg:min-h-[calc(100dvh-24px)]">
+            <div className="max-w-[1480px] mx-auto bg-[var(--surface)] lg:rounded-[24px] overflow-hidden shadow-2xl flex flex-col h-[100dvh] lg:h-[calc(100dvh-24px)]">
               <div className="bg-[#075E54] text-white px-3 sm:px-4 py-2 flex items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2">
                   <span
@@ -2572,7 +2577,7 @@ export default function App({ onReset }) {
               {LIVE
                 ? activeChat.group
                   ? "Group chat"
-                  : activeChat.otherPhone
+                  : displayPhone(activeChat.otherPhone)
                 : activeChat.online
                   ? "Online"
                   : `Last seen ${activeChat.at ? formatChatTime(activeChat.at) : activeChat.time} • Tap for profile`}
@@ -2610,7 +2615,7 @@ export default function App({ onReset }) {
             : "🔒 Demo mode — messages stay on this device and are not sent or encrypted"}
         </div>
         <div
-          ref={messagesRef}
+          ref={mobile ? phoneMessagesRef : messagesRef}
           className="flex-1 overflow-y-auto p-3 sm:p-5 relative"
           style={{
             backgroundColor:

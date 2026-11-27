@@ -223,3 +223,23 @@ test("BB-15: without a Measurement ID nothing is loaded and no banner is shown",
   ).toHaveCount(0);
   expect(google).toEqual([]);
 });
+
+test("a long chat scrolls inside the window; the message box stays on screen", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openChat(page, /Ventures Group/);
+  const box = visible(page.getByPlaceholder("Type a message"));
+  for (let i = 1; i <= 15; i++) {
+    await box.fill(`Long chat ${i}`);
+    await box.press("Enter");
+  }
+  await expect(visible(page.getByText("Long chat 15"))).toBeInViewport();
+  await expect(box).toBeInViewport();
+  await expect(page.getByText("Demo mode • local only")).toBeInViewport();
+  const page_ = await page.evaluate(() => ({
+    height: document.scrollingElement.scrollHeight,
+    window: innerHeight,
+  }));
+  expect(page_.height).toBeLessThanOrEqual(page_.window + 1);
+});
