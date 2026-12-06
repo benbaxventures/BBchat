@@ -354,6 +354,12 @@ export function useLive({
     }
   }, [applySession]);
 
+  /** Delete the account (and everything in it) for good, then sign out. */
+  const deleteAccount = React.useCallback(async () => {
+    await api.deleteMyAccount();
+    await applySession(null);
+  }, [applySession]);
+
   const block = React.useCallback(async (userId: string) => {
     await api.block(userId);
     setBlocked((ids) => (ids.includes(userId) ? ids : [...ids, userId]));
@@ -405,6 +411,7 @@ export function useLive({
     verifyCode,
     saveProfile,
     signOut,
+    deleteAccount,
     openChat,
     send,
     retry,

@@ -1,11 +1,12 @@
 -- BBchat database tests (pgTAP). Run: supabase/tests/run.sh (local stack must be up).
 -- Everything happens inside one transaction that is rolled back, so no data is left behind.
--- People: Ama (A), Kofi (B), Esi (C, outsider), Yaw (D, for the rate limit).
+-- People: Ama (A), Kofi (B), Esi (C, outsider), Yaw (D, for the rate limit),
+-- Efua (E, deletes her account) and Fiifi (F).
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(72);
+select plan(87);
 
 -- Act as a signed-in person (what the REST API does with the person's token), or as no one.
 create function pg_temp.act_as(p uuid) returns void language plpgsql as $$
@@ -337,6 +338,75 @@ select pg_temp.act_as('00000000-0000-0000-0000-00000000000c');
 insert into messages (chat_id, kind, body) values ((select id from t_push), 'text', '{"text":"Anyone?"}');
 select pg_temp.act_as_admin();
 select is((select count(*)::int from net.http_request_queue where url = 'http://push.test/push'), 1, 'no call when nobody can be notified');
+
+-- ---------------------------------------------------------------- delete my account
+-- Efua (E) leaves: she runs a group with Ama and Fiifi (F), has a chat with Ama, a group of
+-- her own, and one uploaded photo.
+select pg_temp.act_as_admin();
+insert into auth.users (id, phone, aud, role) values
+  ('00000000-0000-0000-0000-00000000000e', '233200000105', 'authenticated', 'authenticated'),
+  ('00000000-0000-0000-0000-00000000000f', '233200000106', 'authenticated', 'authenticated');
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000e');
+create temp table t_leave as select
+  (create_group('Leaving group', array['+233200000101', '+233200000106']) ->> 'chat_id')::uuid as grp,
+  (create_group('Just me', array['+233209999998']) ->> 'chat_id')::uuid as solo,
+  start_direct_chat('+233200000101') as direct;
+grant select on t_leave to authenticated;
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000a');
+insert into messages (chat_id, kind, body) values ((select direct from t_leave), 'text', '{"text":"Hello Efua"}');
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000e');
+insert into messages (chat_id, kind, body) values ((select direct from t_leave), 'text', '{"text":"My last words"}');
+insert into messages (chat_id, kind, body) values ((select grp from t_leave), 'text', '{"text":"Group news"}');
+insert into storage.objects (bucket_id, name, owner) values ('chat-media', (select direct from t_leave) || '/efua.jpg', auth.uid());
+
+select is(
+  (select array_agg(p) from my_media_paths() p),
+  array[(select direct from t_leave) || '/efua.jpg'],
+  'you can list the files you uploaded'
+);
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000a');
+select is((select count(*)::int from my_media_paths()), 0, 'other people''s files are not in your list');
+delete from storage.objects where name = (select direct from t_leave) || '/efua.jpg';
+select pg_temp.act_as_admin();
+select is(
+  (select count(*)::int from storage.objects where name = (select direct from t_leave) || '/efua.jpg'),
+  1,
+  'you cannot delete someone else''s file'
+);
+set local role anon;
+select throws_ok($$ select delete_my_account() $$, '42501', null, 'signed-out visitors cannot delete accounts');
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000e');
+select throws_ok(
+  $$ select delete_my_account() $$,
+  '55000', null, 'the account is not deleted while your photos and voice notes are still stored'
+);
+select lives_ok(
+  format($$ delete from storage.objects where bucket_id = 'chat-media' and name = %L $$, (select direct from t_leave) || '/efua.jpg'),
+  'you can delete your own files'
+);
+select lives_ok($$ select delete_my_account() $$, 'then you can delete your account');
+
+select pg_temp.act_as_admin();
+select is((select count(*)::int from auth.users where id = '00000000-0000-0000-0000-00000000000e'), 0, 'the account is gone');
+select is((select count(*)::int from profiles where id = '00000000-0000-0000-0000-00000000000e'), 0, 'the profile is gone');
+select is((select count(*)::int from messages where sender_id = '00000000-0000-0000-0000-00000000000e'), 0, 'all your messages are gone');
+select is((select count(*)::int from storage.objects where owner = '00000000-0000-0000-0000-00000000000e'), 0, 'all your files are gone');
+select is(
+  (select role from chat_members where chat_id = (select grp from t_leave) and user_id = '00000000-0000-0000-0000-00000000000a'),
+  'admin',
+  'your group gets a new admin: the member who joined first'
+);
+select is((select count(*)::int from chats where id = (select solo from t_leave)), 0, 'a chat nobody else is in is deleted');
+select is(
+  (select last_message_preview from chats where id = (select direct from t_leave)),
+  'Hello Efua',
+  'the other person keeps the chat, without your last message in their list'
+);
+select is(
+  (select last_message_preview from chats where id = (select grp from t_leave)),
+  null,
+  'a group whose only message was yours shows no preview'
+);
 
 select pg_temp.act_as_admin();
 select * from finish();

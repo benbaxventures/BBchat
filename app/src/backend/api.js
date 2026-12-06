@@ -435,3 +435,23 @@ export async function mediaUrl(path) {
   signed.set(path, { url: data.signedUrl, until: Date.now() + 3600_000 });
   return data.signedUrl;
 }
+
+// ---------------------------------------------------------------- delete my account
+
+/**
+ * Delete the signed-in person's account for good: first their photos and voice notes (Storage),
+ * then the account, which takes their profile, messages, memberships and devices with it
+ * (supabase/migrations/20261207090000_bbchat_delete_account.sql).
+ */
+export async function deleteMyAccount() {
+  const sb = await getClient();
+  const paths = await call(sb.rpc("my_media_paths"));
+  for (let i = 0; i < paths.length; i += 100) {
+    const { error } = await sb.storage
+      .from(MEDIA_BUCKET)
+      .remove(paths.slice(i, i + 100));
+    if (error) throw error;
+  }
+  await call(sb.rpc("delete_my_account"));
+  await signOut();
+}

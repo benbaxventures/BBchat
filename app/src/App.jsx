@@ -342,6 +342,8 @@ export default function App({ onReset }) {
     onError: (text) => setToast(text),
   });
   // Live mode: report a person (contact / group info sheet).
+  // Live mode: "Delete my account" asks the person to type DELETE first.
+  const [deleteConfirm, setDeleteConfirm] = React.useState("");
   const [reportFor, setReportFor] = React.useState(null), // { id, name }
     [reportReason, setReportReason] = React.useState(""),
     [reportNote, setReportNote] = React.useState(""),
@@ -617,6 +619,22 @@ export default function App({ onReset }) {
     if (LIVE) {
       await disablePush().catch(() => {});
       await live.signOut().catch(() => {});
+    }
+    clearSaved();
+    if (onReset) onReset();
+    else window.location.reload();
+  };
+  // Live mode: delete the account for good (photos and voice notes first), then start fresh.
+  const deleteAccount = async () => {
+    if (busy) return;
+    (setBusy(true), setFormError(""));
+    try {
+      await disablePush().catch(() => {});
+      await live.deleteAccount();
+    } catch (e) {
+      setFormError(friendlyError(e));
+      setBusy(false);
+      return;
     }
     clearSaved();
     if (onReset) onReset();
@@ -1949,13 +1967,15 @@ export default function App({ onReset }) {
                                       ? "Chat lock"
                                       : sheet === "newchat"
                                         ? "New chat"
-                                        : sheet === "chatinfo"
-                                          ? reportFor
-                                            ? `Report ${reportFor.name}`
-                                            : activeChat?.group
-                                              ? "Group info"
-                                              : "Contact info"
-                                          : "My profile"}
+                                        : sheet === "deleteaccount"
+                                          ? "Delete my account"
+                                          : sheet === "chatinfo"
+                                            ? reportFor
+                                              ? `Report ${reportFor.name}`
+                                              : activeChat?.group
+                                                ? "Group info"
+                                                : "Contact info"
+                                            : "My profile"}
               </h3>
               <button
                 onClick={() => setSheet("")}
@@ -1965,6 +1985,44 @@ export default function App({ onReset }) {
               </button>
             </div>
             {sheet === "chatinfo" && LIVE && activeChat && ChatInfo()}
+            {sheet === "deleteaccount" && LIVE && (
+              <div className="mt-4">
+                <p className="text-sm">
+                  This deletes your BBchat account for good: your profile, your
+                  messages, your photos and voice notes, your group memberships
+                  and your notification settings. People you chatted with keep
+                  their own messages. It can’t be undone.
+                </p>
+                <label
+                  htmlFor="delete-confirm"
+                  className="block text-xs font-bold text-[var(--muted)] mt-5"
+                >
+                  TYPE DELETE TO CONFIRM
+                </label>
+                <input
+                  id="delete-confirm"
+                  value={deleteConfirm}
+                  onChange={(e) => setDeleteConfirm(e.target.value)}
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  className="w-full mt-1 p-3.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] outline-none font-bold"
+                />
+                {formError && (
+                  <p role="alert" className="text-sm text-red-600 mt-2">
+                    {formError}
+                  </p>
+                )}
+                <button
+                  onClick={deleteAccount}
+                  disabled={
+                    busy || deleteConfirm.trim().toUpperCase() !== "DELETE"
+                  }
+                  className="w-full mt-4 bg-red-600 text-white font-bold py-3.5 rounded-2xl disabled:opacity-50"
+                >
+                  {busy ? "Deleting…" : "Yes, delete my account"}
+                </button>
+              </div>
+            )}
             {sheet === "poll" && (
               <div className="mt-4">
                 <label className="text-xs font-bold text-[var(--muted)]">
@@ -3716,6 +3774,18 @@ export default function App({ onReset }) {
         >
           Log out
         </button>
+        {LIVE && (
+          <button
+            onClick={() => {
+              (setDeleteConfirm(""),
+                setFormError(""),
+                setSheet("deleteaccount"));
+            }}
+            className="w-full mt-3 border border-red-200 text-red-600 font-bold py-3.5 rounded-2xl"
+          >
+            Delete my account
+          </button>
+        )}
         <p className="text-center text-xs text-[var(--muted)] mt-4">
           BBchat by BENBAX • Katamanso Apolonia Tema • benbaxventures.com
         </p>

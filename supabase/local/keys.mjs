@@ -26,8 +26,8 @@ const secret = randomBytes(32).toString("hex");
 const exp = Math.floor(Date.now() / 1000) + 10 * 365 * 24 * 3600;
 const anon = sign({ iss: "supabase", role: "anon", exp }, secret);
 const service = sign({ iss: "supabase", role: "service_role", exp }, secret);
-// Test phone numbers (Ghana format, +233 20 000 0001 … 0019), all with sign-in code 123456.
-const testOtp = Array.from({ length: 19 }, (_, i) => `2332000000${String(i + 1).padStart(2, "0")}:123456`).join(",");
+// Test phone numbers (Ghana format, +233 20 000 0001 … 0029), all with sign-in code 123456.
+const testOtp = Array.from({ length: 29 }, (_, i) => `2332000000${String(i + 1).padStart(2, "0")}:123456`).join(",");
 
 // Web Push keys (VAPID): an ECDSA P-256 key pair, as the browser and the push function use them.
 const vapid = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -50,8 +50,9 @@ const settings = {
   VAPID_PUBLIC_KEY: vapidPublic,
   VAPID_PRIVATE_KEY: jwk.d,
 };
-if (existing && Object.keys(settings).every((k) => k in existing)) process.exit(0);
-const merged = existing ? { ...settings, ...existing } : settings;
+if (existing && Object.keys(settings).every((k) => k in existing) && existing.SMS_TEST_OTP === testOtp) process.exit(0);
+// The test numbers are not secret: always the current list.
+const merged = existing ? { ...settings, ...existing, SMS_TEST_OTP: testOtp } : settings;
 if (existing && existing.JWT_SECRET) {
   // keep the keys that match the existing secret
   merged.ANON_KEY = existing.ANON_KEY;
@@ -65,4 +66,4 @@ writeFileSync(
     "",
   ].join("\n"),
 );
-console.log(existing ? "Added new settings to supabase/local/.env" : "Wrote supabase/local/.env");
+console.log(existing ? "Updated supabase/local/.env" : "Wrote supabase/local/.env");

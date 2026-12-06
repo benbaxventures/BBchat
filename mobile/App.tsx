@@ -193,6 +193,11 @@ export default function App() {
   const [reportAlsoBlock, setReportAlsoBlock] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
+  // Live mode: "Delete my account" (asks the person to type DELETE first).
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
+  const [deleteText, setDeleteText] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [memberPicker, setMemberPicker] = useState<{ chatName: string; members: [string, Member][] } | null>(null);
   const [deleteChatId, setDeleteChatId] = useState<string | null>(null);
   const [messageAction, setMessageAction] = useState<{ chatId: string; messageId: string } | null>(null);
@@ -1029,6 +1034,25 @@ export default function App() {
     await live.signOut();
   };
 
+  const deleteAccount = async () => {
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      await live.deleteAccount(); // also removes this phone's push registration
+      setPushToken(null);
+      setShowDeleteAccount(false);
+      setDeleteText("");
+      setActiveChatId(null);
+      setTab("Chats");
+      setLivePrefs({});
+      void AsyncStorage.removeItem(LIVE_PREFS_KEY).catch(() => {});
+    } catch (e) {
+      setDeleteError(friendlyError(e));
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
   const saveLiveName = async () => {
     if (!liveName.trim()) return;
     try {
@@ -1780,6 +1804,44 @@ export default function App() {
             </ScrollView>
           </View>
         </Modal>
+        <Modal visible={showDeleteAccount} animationType="fade" transparent onRequestClose={() => setShowDeleteAccount(false)}>
+          <View style={styles.modalBackdrop}>
+            <ScrollView contentContainerStyle={styles.reportScroll} keyboardShouldPersistTaps="handled">
+              <View style={styles.actionSheet}>
+                <Text style={styles.sheetTitle}>Delete my account</Text>
+                <Text style={styles.sheetSubtitle}>
+                  This deletes your BBchat account for good: your profile, your messages, your photos and voice notes, your group memberships and your notification settings. People you chatted with keep their own messages. It can’t be undone.
+                </Text>
+                <TextInput
+                  value={deleteText}
+                  onChangeText={(text) => {
+                    setDeleteText(text);
+                    setDeleteError(null);
+                  }}
+                  placeholder="Type DELETE to confirm"
+                  accessibilityLabel="Type DELETE to confirm"
+                  placeholderTextColor="#94A09A"
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  style={[styles.groupNameInput, styles.deleteAccountInput]}
+                />
+                {deleteError && <Text accessibilityRole="alert" style={styles.reportError}>{deleteError}</Text>}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: deleteBusy || deleteText.trim().toUpperCase() !== "DELETE" }}
+                  style={[styles.deleteConfirmButton, (deleteBusy || deleteText.trim().toUpperCase() !== "DELETE") && styles.disabledAction]}
+                  disabled={deleteBusy || deleteText.trim().toUpperCase() !== "DELETE"}
+                  onPress={() => void deleteAccount()}
+                >
+                  <Text style={styles.deleteConfirmText}>{deleteBusy ? "Deleting…" : "Yes, delete my account"}</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" style={styles.cancelAction} onPress={() => setShowDeleteAccount(false)}>
+                  <Text style={styles.cancelActionText}>Keep my account</Text>
+                </Pressable>
+              </View>
+            </ScrollView>
+          </View>
+        </Modal>
         <Modal visible={deleteChatId !== null} animationType="fade" transparent onRequestClose={() => setDeleteChatId(null)}>
           <View style={styles.modalBackdrop}>
             <View style={styles.actionSheet}>
@@ -1933,6 +1995,20 @@ export default function App() {
               {LIVE && (
                 <Pressable accessibilityRole="button" style={styles.signOutButton} onPress={() => void signOut()}>
                   <Text style={styles.signOutText}>Sign out</Text>
+                </Pressable>
+              )}
+              {LIVE && (
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.deleteAccountButton}
+                  onPress={() => {
+                    setShowProfile(false);
+                    setDeleteText("");
+                    setDeleteError(null);
+                    setShowDeleteAccount(true);
+                  }}
+                >
+                  <Text style={styles.signOutText}>Delete my account</Text>
                 </Pressable>
               )}
               <Pressable accessibilityRole="button" style={styles.cancelAction} onPress={() => setShowProfile(false)}><Text style={styles.cancelActionText}>Close</Text></Pressable>
@@ -2378,6 +2454,8 @@ const styles = StyleSheet.create({
   reportScroll: { flexGrow: 1, justifyContent: "flex-end" },
   reportNote: { height: 72, paddingTop: 12, marginTop: 8, textAlignVertical: "top" },
   reportError: { color: "#B83232", fontSize: 13, marginTop: 10 },
+  deleteAccountButton: { marginTop: 8, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center" },
+  deleteAccountInput: { marginTop: 14 },
   cancelAction: { minHeight: 44, alignItems: "center", justifyContent: "center", marginTop: 5 },
   cancelActionText: { color: palette.deepGreen, fontSize: 14, fontWeight: "700" },
   quickReactions: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 15 },
