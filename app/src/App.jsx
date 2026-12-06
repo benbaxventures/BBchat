@@ -20,6 +20,7 @@ import {
   toTimeInput,
 } from "./time.js";
 import { notifyPermission, requestNotify, showNotice } from "./notify.js";
+import { disablePush, enablePush, pushAvailable } from "./push.js";
 import {
   analyticsAvailable,
   getConsent,
@@ -280,6 +281,12 @@ export default function App({ onReset }) {
       savedState?.notifications ?? false,
     ),
     [notifPerm, setNotifPerm] = React.useState(notifyPermission),
+    // Live mode: this browser gets notifications from the server even when BBchat is closed.
+    [pushOn, setPushOn] = React.useState(false),
+    // A tapped notification opens its chat (/?chat=<id>, or a message from the service worker).
+    [chatToOpen, setChatToOpen] = React.useState(() =>
+      new URLSearchParams(window.location.search).get("chat"),
+    ),
     // BB-18: chat lock = a 4-digit PIN (stored only as a salted hash) asked when the app opens
     // and after it has been in the background for a minute.
     [chatLock, setChatLock] = React.useState(
@@ -326,9 +333,10 @@ export default function App({ onReset }) {
   const live = useLive({
     enabled: LIVE,
     activeChatId,
-    // BB-18: a message that arrives while BBchat is in the background shows a notification.
+    // BB-18: a message that arrives while BBchat is in the background shows a notification
+    // (with push on, the service worker shows it instead: one notification, not two).
     onIncoming: (chat, msg) => {
-      if (notificationsOn && document.hidden)
+      if (notificationsOn && !pushOn && document.hidden)
         showNotice(chat.name, msg.text || "New message", `chat-${chat.id}`);
     },
     onError: (text) => setToast(text),
@@ -606,7 +614,10 @@ export default function App({ onReset }) {
   }, [screen, scheduled, allChats.length]);
   // BB-07: log out = forget everything saved on this device and start fresh.
   const logOut = async () => {
-    if (LIVE) await live.signOut().catch(() => {});
+    if (LIVE) {
+      await disablePush().catch(() => {});
+      await live.signOut().catch(() => {});
+    }
     clearSaved();
     if (onReset) onReset();
     else window.location.reload();
@@ -842,6 +853,7 @@ export default function App({ onReset }) {
     toggleNotifications = async () => {
       if (notificationsOn) {
         setNotifications(false);
+        disablePush().catch(() => {});
         return showToast("Notifications off");
       }
       const perm = await requestNotify();
@@ -949,6 +961,42 @@ export default function App({ onReset }) {
         );
     },
     themeClass = darkMode ? "dark" : "";
+  // Live mode: while Notifications is on, keep this browser registered with the server so new
+  // messages arrive even when BBchat is closed (push.js, public/sw.js).
+  const wantPush =
+    LIVE && live.status === "signedIn" && notificationsOn && pushAvailable();
+  React.useEffect(() => {
+    let alive = true;
+    if (wantPush)
+      enablePush()
+        .then((ok) => alive && setPushOn(ok))
+        .catch(() => alive && setPushOn(false));
+    else setPushOn(false);
+    return () => {
+      alive = false;
+    };
+  }, [wantPush, live.me]);
+  // A tapped notification opens its chat.
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("chat"))
+      window.history.replaceState(null, "", window.location.pathname);
+    const onMessage = (e) => {
+      if (e.data?.type === "open-chat" && e.data.chat)
+        setChatToOpen(String(e.data.chat));
+    };
+    navigator.serviceWorker?.addEventListener("message", onMessage);
+    return () =>
+      navigator.serviceWorker?.removeEventListener("message", onMessage);
+  }, []);
+  React.useEffect(() => {
+    if (!chatToOpen || screen !== "app") return;
+    const chat = allChats.find((c) => String(c.id) === chatToOpen);
+    if (!chat) return; // the chat list is still loading
+    setChatToOpen(null);
+    openChat(chat.id);
+    // openChat is a new function every render; the chat id and the list are what matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatToOpen, screen, allChats]);
   if (screen === "splash")
     return (
       <div className="relative min-h-[100dvh] bg-[#0a1931] text-white grid place-items-center p-6 overflow-x-clip safe-pad">
@@ -3584,7 +3632,9 @@ export default function App({ onReset }) {
                   : notifPerm === "denied"
                     ? "Blocked • allow them in your browser’s site settings"
                     : notificationsOn
-                      ? "On • new messages while BBchat is in the background"
+                      ? pushOn
+                        ? "On • new messages, even when BBchat is closed"
+                        : "On • new messages while BBchat is in the background"
                       : "Off",
               fn: toggleNotifications,
             },

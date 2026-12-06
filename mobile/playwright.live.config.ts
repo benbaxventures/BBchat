@@ -44,7 +44,7 @@ export default defineConfig({
       // The web app (app/), the same way its own live tests build it.
       command: "npx vite build --outDir dist-live && npx vite preview --outDir dist-live --port 4174 --strictPort",
       cwd: "../app",
-      env: { VITE_SUPABASE_URL: SUPABASE_URL, VITE_SUPABASE_ANON_KEY: SUPABASE_ANON_KEY },
+      env: { VITE_SUPABASE_URL: SUPABASE_URL, VITE_SUPABASE_ANON_KEY: SUPABASE_ANON_KEY, VITE_VAPID_PUBLIC_KEY: local.VAPID_PUBLIC_KEY ?? "" },
       url: "http://localhost:4174",
       reuseExistingServer: false,
       timeout: 120_000,

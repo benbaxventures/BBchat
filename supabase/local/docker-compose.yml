@@ -1,6 +1,6 @@
 # BBchat local backend: a small Supabase stack for development and automated tests.
 # Same pieces as a hosted Supabase project: Postgres, Auth (phone sign-in), the REST API
-# (PostgREST), Realtime and Storage (photos, voice notes), behind one gateway on
+# (PostgREST), Realtime, Storage (photos, voice notes) and Edge Functions (push), behind one gateway on
 # http://localhost:54321.
 #
 #   ./up.sh     start it, apply supabase/migrations, print the app settings
@@ -149,9 +149,30 @@ services:
       # Same config as the image, but listening on IPv4 (see the comment in the file).
       - ./realtime-runtime.exs:/app/releases/2.34.47/runtime.exs:ro
 
+  # Edge Functions: the `push` function (supabase/functions/push) that sends notifications.
+  # In the tests, notifications go to a recorder on this machine instead of Google, Apple,
+  # Mozilla or Expo: PUSH_EXTRA_HOSTS and EXPO_PUSH_URL point there.
+  functions:
+    image: supabase/edge-runtime:v1.67.4
+    command: ["start", "--main-service", "/home/deno/main"]
+    environment:
+      SUPABASE_URL: http://gateway:8000
+      SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
+      PUSH_SECRET: ${PUSH_SECRET}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY}
+      VAPID_SUBJECT: mailto:local@bbchat.invalid
+      EXPO_PUSH_URL: http://host.docker.internal:4199/expo
+      PUSH_EXTRA_HOSTS: host.docker.internal:4199
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ../functions:/home/deno/functions:ro
+      - ./functions-main:/home/deno/main:ro
+
   gateway:
     image: nginx:1.27-alpine
-    depends_on: [auth, rest, realtime, storage]
+    depends_on: [auth, rest, realtime, storage, functions]
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     ports:

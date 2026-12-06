@@ -3,7 +3,7 @@
 // - Built files in /assets/ (JS, CSS, fonts, images) have content hashes in their names, so they are cached.
 // Bump CACHE when this file's logic changes; old caches are deleted on activate.
 
-const CACHE = "bbchat-v4";
+const CACHE = "bbchat-v5";
 const SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -76,9 +76,47 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-// BB-18: tapping a BBchat notification brings the open app to the front (or opens it).
+// Push (live mode, src/push.js): the BBchat server sends {title, body, chat} for each new
+// message, encrypted for this browser. Shown unless BBchat itself is open on screen (then the
+// person sees the message in the app).
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data?.json() ?? {};
+  } catch {
+    // not JSON: show the generic text below
+  }
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      const appOnScreen = windows.some(
+        (w) =>
+          w.visibilityState === "visible" && new URL(w.url).pathname === "/",
+      );
+      if (appOnScreen) return;
+      const chat = typeof data.chat === "string" ? data.chat : null;
+      await self.registration.showNotification(String(data.title || "BBchat"), {
+        body: String(data.body || "New message"),
+        tag: chat ? `chat-${chat}` : "bbchat",
+        renotify: true,
+        icon: "/icons/icon-192.png",
+        badge: "/icons/favicon-32.png",
+        data: { chat },
+      });
+    })(),
+  );
+});
+
+// BB-18: tapping a BBchat notification brings the app to the front (or opens it) on that chat.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  const tag = event.notification.tag || "";
+  const chat =
+    event.notification.data?.chat ??
+    (tag.startsWith("chat-") ? tag.slice(5) : null);
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({
@@ -86,10 +124,18 @@ self.addEventListener("notificationclick", (event) => {
         includeUncontrolled: true,
       });
       const open = windows.find(
-        (w) => new URL(w.url).origin === self.location.origin,
+        (w) =>
+          new URL(w.url).origin === self.location.origin &&
+          new URL(w.url).pathname === "/",
       );
-      if (open) return open.focus();
-      return self.clients.openWindow("/");
+      if (open) {
+        await open.focus();
+        if (chat) open.postMessage({ type: "open-chat", chat });
+        return;
+      }
+      return self.clients.openWindow(
+        chat ? `/?chat=${encodeURIComponent(chat)}` : "/",
+      );
     })(),
   );
 });

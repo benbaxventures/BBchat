@@ -3,8 +3,9 @@
 # unit tests, production build, then browser smoke tests (phone + desktop).
 # Mobile job (BB-33): the Expo app's type check, lint, unit tests and browser smoke tests on
 # its web build (the same React Native code as the iOS and Android apps).
-# Backend job: starts the local Supabase stack in Docker, runs the database tests, a
-# two-person live chat test in the web app, and a live chat between the mobile app and the web app.
+# Backend job: the push encryption tests, then the local Supabase stack in Docker: database
+# tests, live tests in the web app (chat, media, block and report, push notifications), and a
+# live chat between the mobile app and the web app.
 name: CI
 
 on:
@@ -100,14 +101,17 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - run: npm ci
         working-directory: app
-      - name: Start the local backend (Postgres, Auth, REST, Realtime)
+      - name: Push encryption tests (RFC 8291 worked example)
+        run: npm run test:push
+        working-directory: app
+      - name: Start the local backend (Postgres, Auth, REST, Realtime, Storage, push function)
         run: supabase/local/up.sh
       - name: Database tests (row-level security, chat functions)
         run: supabase/tests/run.sh
       - name: Install the test browser
         run: npx playwright install --with-deps chromium
         working-directory: app
-      - name: Two-person live chat test
+      - name: Live tests in the web app
         run: npm run test:live
         working-directory: app
       - run: npm ci

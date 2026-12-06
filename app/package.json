@@ -20,6 +20,7 @@
     "backend:up": "../supabase/local/up.sh",
     "backend:down": "../supabase/local/down.sh",
     "test:db": "../supabase/tests/run.sh",
+    "test:push": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning --test ../supabase/tests/webpush.test.ts",
     "test:live": "playwright test -c playwright.live.config.js",
     "check": "npm run lint && npm run format:check && npm run test:unit && npm run build"
   },

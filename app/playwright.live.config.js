@@ -48,6 +48,9 @@ export default defineConfig({
     env: {
       VITE_SUPABASE_URL: SUPABASE_URL,
       VITE_SUPABASE_ANON_KEY: SUPABASE_ANON_KEY,
+      // push notifications (tests/live/push.spec.js)
+      VITE_VAPID_PUBLIC_KEY:
+        process.env.BBCHAT_VAPID_PUBLIC_KEY ?? local.VAPID_PUBLIC_KEY ?? "",
     },
     url: `http://localhost:${PORT}`,
     reuseExistingServer: false,

@@ -20,6 +20,8 @@ import { getAdminPasscode, saveAdminPasscode } from "./adminPasscode";
 import {
   configureNotifications,
   getNotificationPermission,
+  getPushToken,
+  onNotificationTap,
   requestNotificationPermission,
   showMessageNotification,
   sendTestNotification as scheduleTestNotification,
@@ -51,7 +53,7 @@ import { loadSaved, saveProfilePhoto, saveState } from "./src/storage.ts";
 import { clock, dayAndClock, dayLabel, formatChatTime, MINUTE, voiceLength } from "./src/time.ts";
 import { PRIVACY_URL } from "./src/legal.ts";
 import { palette } from "./src/theme.ts";
-import { friendlyError, LIVE, mediaUrl, uploadMedia } from "./src/backend/api.ts";
+import { friendlyError, LIVE, mediaUrl, registerPush, unregisterPush, uploadMedia } from "./src/backend/api.ts";
 import type { Member } from "./src/backend/api.ts";
 import { useLive } from "./src/backend/useLive.ts";
 import { displayPhone, phoneFromContact } from "./src/phone.ts";
@@ -208,6 +210,10 @@ export default function App() {
   const [now, setNow] = useState(() => Date.now());
   const [storageError, setStorageError] = useState<string | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<boolean | null>(null);
+  // Live mode: this phone's push token once the server has it (new messages arrive when BBchat is closed).
+  const [pushToken, setPushToken] = useState<string | null>(null);
+  // A tapped notification's chat, opened once the chat list has it.
+  const [chatToOpen, setChatToOpen] = useState<string | null>(null);
   const [importedContactCount, setImportedContactCount] = useState(0);
   // Live mode (BB-36)
   const [livePrefs, setLivePrefs] = useState<Record<string, ChatPrefs>>({});
@@ -221,8 +227,10 @@ export default function App() {
     activeChatId,
     onError: (text) => setStorageError(text),
     onIncoming: (chat, message) => {
-      if (livePrefs[chat.id]?.muted || !notificationPermission) return;
+      if (chat.muted || !notificationPermission) return;
       if (AppState.currentState === "active" && activeChatId === chat.id) return;
+      // In the background the server's push shows it (one notification, not two).
+      if (pushToken && AppState.currentState !== "active") return;
       const title = chat.isGroup && message.senderName ? `${message.senderName} · ${chat.name}` : chat.name;
       void showMessageNotification(title, message.text, chat.id).catch(() => {});
     },
@@ -244,6 +252,26 @@ export default function App() {
       setNotificationPermission(false);
     });
   }, []);
+
+  // Live mode: with notifications allowed, give the server this phone's push token so new
+  // messages arrive while BBchat is closed (supabase/functions/push).
+  useEffect(() => {
+    if (!LIVE || live.status !== "signedIn" || !notificationPermission) return;
+    let active = true;
+    void getPushToken()
+      .then(async (token) => {
+        if (!token) return;
+        await registerPush(token);
+        if (active) setPushToken(token);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [live.status, live.me, notificationPermission]);
+
+  // Tapping a notification opens its chat.
+  useEffect(() => onNotificationTap(setChatToOpen), []);
 
   useEffect(() => {
     if (tab !== "Dashboard") {
@@ -386,9 +414,10 @@ export default function App() {
     setLiveName(live.profile?.name ?? "");
   }, [live.profile?.name]);
 
-  // In live mode the chats come from the server; pin / archive / mute from this phone.
+  // In live mode the chats come from the server; pin / archive from this phone, mute from the server
+  // (so a muted chat stays quiet when BBchat is closed, and on every device).
   const allChats = useMemo(
-    () => (LIVE ? live.chats.map((chat) => ({ ...chat, ...livePrefs[chat.id] })) : chats),
+    () => (LIVE ? live.chats.map((chat) => ({ ...chat, ...livePrefs[chat.id], muted: chat.muted })) : chats),
     [live.chats, livePrefs, chats],
   );
   // Live mode: only address-book contacts with a number can be messaged (no sample people).
@@ -492,6 +521,14 @@ export default function App() {
     setDraft("");
     setActiveChatId(id);
   };
+
+  useEffect(() => {
+    if (!chatToOpen || !allChats.some((chat) => chat.id === chatToOpen)) return; // the list is still loading
+    setChatToOpen(null);
+    openChat(chatToOpen);
+    // openChat is a new function every render; the chat id and the list are what matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatToOpen, allChats]);
 
   const sendMessage = () => {
     const text = draft.trim();
@@ -606,7 +643,11 @@ export default function App() {
     if (LIVE) {
       if (action === "pin") setPref(chat.id, { pinned: !chat.pinned });
       else if (action === "archive") setPref(chat.id, { archived: !chat.archived });
-      else if (action === "mute") setPref(chat.id, { muted: !chat.muted });
+      else if (action === "mute")
+        void live.setMuted(chat.id, !chat.muted).then(
+          () => setStorageError(chat.muted ? `${chat.name}: notifications on.` : `${chat.name} muted. No notifications from this chat.`),
+          (e) => setStorageError(friendlyError(e)),
+        );
       else if (action === "unread" && chat.unread > 0) live.markRead(chat.id);
       setChatActionId(null);
       return;
@@ -983,6 +1024,8 @@ export default function App() {
     setShowProfile(false);
     setActiveChatId(null);
     setTab("Chats");
+    if (pushToken) await unregisterPush(pushToken).catch(() => {});
+    setPushToken(null);
     await live.signOut();
   };
 
@@ -1886,7 +1929,7 @@ export default function App() {
                 </View>
                 <Ionicons name="open-outline" size={17} color={palette.muted} />
               </Pressable>
-              <View style={styles.profileInfoRow}><Ionicons name="cloud-offline-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>{LIVE ? "New messages show a notification while BBchat is open. Alerts when it is closed need push set up (coming later)." : "Remote push and message sync need a server and push credentials."}</Text></View>
+              <View style={styles.profileInfoRow}><Ionicons name="cloud-offline-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>{LIVE ? (pushToken ? "New messages reach this phone even when BBchat is closed. Mute a chat to stop its notifications." : "New messages show a notification while BBchat is open. Allow device notifications to get them when it is closed too.") : "Remote push and message sync need a server and push credentials."}</Text></View>
               {LIVE && (
                 <Pressable accessibilityRole="button" style={styles.signOutButton} onPress={() => void signOut()}>
                   <Text style={styles.signOutText}>Sign out</Text>

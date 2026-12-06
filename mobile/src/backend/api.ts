@@ -68,6 +68,7 @@ export type ChatRow = {
   last_message_preview: string | null;
   unread: number;
   created_at: string;
+  muted?: boolean;
 };
 
 export type Member = { role?: string; name?: string; phone?: string; color?: string };
@@ -134,6 +135,7 @@ export function toUiChat(row: ChatRow, prev?: Chat): Chat {
     isGroup: row.is_group,
     phone: row.other_phone ?? undefined,
     otherId: row.other_user_id ?? undefined,
+    muted: row.muted ?? false,
     members: prev?.members,
     messages: prev?.messages ?? [],
     loaded: prev?.loaded ?? false,
@@ -256,6 +258,25 @@ export async function unblock(userId: string) {
 export async function reportUser(userId: string, reason: string, messageId: string | null = null) {
   const sb = await getClient();
   await call(sb.from("reports").insert({ reported_user_id: userId, reason: reason.slice(0, 500), message_id: messageId }));
+}
+
+// ---------------------------------------------------------------- notifications
+
+/** A muted chat sends no notifications to any of your devices. */
+export async function setChatMuted(chatId: string, muted: boolean) {
+  const sb = await getClient();
+  await call(sb.rpc("set_chat_muted", { p_chat: chatId, p_muted: muted }));
+}
+
+/** Send this phone new messages while BBchat is closed (Expo push token). */
+export async function registerPush(token: string) {
+  const sb = await getClient();
+  await call(sb.rpc("register_push", { p_kind: "expo", p_endpoint: token }));
+}
+
+export async function unregisterPush(token: string) {
+  const sb = await getClient();
+  await call(sb.rpc("unregister_push", { p_endpoint: token }));
 }
 
 export async function loadVotes(messageIds: string[]): Promise<Vote[]> {

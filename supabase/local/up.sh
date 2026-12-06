@@ -14,7 +14,15 @@ for f in $(ls ../migrations/*.sql | sort); do
   echo "  $(basename "$f")"
   docker compose exec -T db psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres -f "/bbchat/migrations/$(basename "$f")" >/dev/null
 done
-docker compose up -d rest realtime gateway
+docker compose up -d rest realtime functions gateway
+# Push: new messages call the local push function (on a hosted project BENBAX sets these once;
+# see supabase/README.md).
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres >/dev/null <<SQL
+insert into private.settings (key, value) values
+  ('push_url', 'http://functions:9000/push'),
+  ('push_secret', '$PUSH_SECRET')
+on conflict (key) do update set value = excluded.value;
+SQL
 
 echo -n "Waiting for the API"
 for _ in $(seq 1 60); do
@@ -31,10 +39,11 @@ docker compose exec -T db psql -q -U postgres -d postgres -c "notify pgrst, 'rel
 cat <<MSG
 
 BBchat local backend is running at http://localhost:54321
-Put these two lines in app/.env.local, then run the app (npm run dev):
+Put these lines in app/.env.local, then run the app (npm run dev):
 
 VITE_SUPABASE_URL=http://localhost:54321
 VITE_SUPABASE_ANON_KEY=$ANON_KEY
+VITE_VAPID_PUBLIC_KEY=$VAPID_PUBLIC_KEY
 
 Sign in with +233 20 000 0001 … +233 20 000 0019, code 123456 (no SMS is sent).
 MSG

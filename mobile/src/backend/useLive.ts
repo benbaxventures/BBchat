@@ -366,6 +366,20 @@ export function useLive({
 
   const reportUser = React.useCallback((userId: string, reason: string) => api.reportUser(userId, reason), []);
 
+  /** Mute or unmute a chat for all your devices (a muted chat sends no notifications). */
+  const setMuted = React.useCallback(
+    async (chatId: string, muted: boolean) => {
+      updateChat(chatId, (c) => ({ ...c, muted }));
+      try {
+        await api.setChatMuted(chatId, muted);
+      } catch (e) {
+        updateChat(chatId, (c) => ({ ...c, muted: !muted }));
+        throw e;
+      }
+    },
+    [updateChat],
+  );
+
   /** A chat's members by account id (fetched if the chat hasn't been opened yet). */
   const membersOf = React.useCallback(async (chatId: string) => {
     const known = membersRef.current[chatId];
@@ -385,6 +399,7 @@ export function useLive({
     block,
     unblock,
     reportUser,
+    setMuted,
     membersOf,
     sendCode,
     verifyCode,

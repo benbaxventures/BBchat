@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(56);
+select plan(72);
 
 -- Act as a signed-in person (what the REST API does with the person's token), or as no one.
 create function pg_temp.act_as(p uuid) returns void language plpgsql as $$
@@ -245,6 +245,98 @@ select is(
   0,
   'files cannot be renamed or replaced through the API'
 );
+
+-- ---------------------------------------------------------------- push notifications
+-- Esi's group with Ama, Kofi and Yaw. Kofi blocked Esi; Yaw muted the group.
+select pg_temp.act_as_admin();
+insert into private.settings (key, value) values ('push_url', 'http://push.test/push'), ('push_secret', 'test-secret')
+on conflict (key) do update set value = excluded.value;
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000c');
+update profiles set name = 'Esi' where id = auth.uid();
+create temp table t_push as select (create_group('Push group', array['+233200000101', '+233200000102', '+233200000104']) ->> 'chat_id')::uuid as id;
+grant select on t_push to authenticated;
+select lives_ok(
+  $$ select register_push('expo', 'ExponentPushToken[esi-phone]') $$,
+  'you can register your phone for notifications'
+);
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000a');
+select lives_ok(
+  $$ select register_push('web', 'https://fcm.googleapis.com/fcm/send/ama-browser',
+       'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', 'BTBZMqHH6r4Tts7J_aSIgg') $$,
+  'you can register your browser for notifications'
+);
+select throws_ok(
+  $$ select register_push('web', 'https://fcm.googleapis.com/fcm/send/no-keys') $$,
+  '23514', null, 'a browser must come with its encryption keys'
+);
+select throws_ok(
+  $$ select register_push('expo', 'javascript:alert(1)') $$,
+  '23514', null, 'a phone must come with an Expo push token'
+);
+select throws_ok(
+  $$ insert into push_subscriptions (user_id, kind, endpoint) values (auth.uid(), 'expo', 'ExponentPushToken[direct]') $$,
+  '42501', null, 'devices are added only through register_push'
+);
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000b');
+select register_push('expo', 'ExponentPushToken[kofi-phone]');
+insert into blocks (blocked_id) values ('00000000-0000-0000-0000-00000000000c');
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000d');
+select register_push('expo', 'ExponentPushToken[yaw-phone]');
+select lives_ok(format($$ select set_chat_muted(%L, true) $$, (select id from t_push)), 'a member can mute a chat');
+select throws_ok(
+  format($$ select set_chat_muted(%L, true) $$, (select id from t_chat)),
+  '42501', null, 'you cannot mute a chat you are not in'
+);
+select is((select count(*)::int from push_subscriptions), 1, 'you see only your own devices');
+delete from push_subscriptions where endpoint = 'ExponentPushToken[esi-phone]';
+select throws_ok(
+  $$ select push_targets(gen_random_uuid()) $$,
+  '42501', null, 'people cannot ask who gets notified'
+);
+select throws_ok(
+  $$ select drop_push_subscriptions(array[gen_random_uuid()]) $$,
+  '42501', null, 'people cannot remove other people''s devices'
+);
+set local role anon;
+select throws_ok(
+  $$ select register_push('expo', 'ExponentPushToken[anon]') $$,
+  '42501', null, 'signed-out visitors cannot register devices'
+);
+select pg_temp.act_as_admin();
+select is((select count(*)::int from push_subscriptions where user_id::text like '00000000-0000-0000-0000-00000000000_'), 4, 'nobody removed someone else''s device');
+
+-- Esi writes to the group.
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000c');
+create temp table t_pmsg as
+with m as (insert into messages (chat_id, kind, body) values ((select id from t_push), 'text', '{"text":"Stock arrives Friday"}') returning id)
+select id from m;
+grant select on t_pmsg to service_role;
+select pg_temp.act_as_admin();
+set local role service_role;
+select results_eq(
+  $$ select endpoint, title, body from push_targets((select id from t_pmsg)) $$,
+  $$ values ('https://fcm.googleapis.com/fcm/send/ama-browser'::text, 'Esi @ Push group'::text, 'Stock arrives Friday'::text) $$,
+  'only Ama is notified: not the sender, not Kofi (blocked her), not Yaw (muted)'
+);
+select pg_temp.act_as_admin();
+select is(
+  (select count(*)::int from net.http_request_queue
+   where url = 'http://push.test/push' and headers ->> 'Authorization' = 'Bearer test-secret'
+     and convert_from(body, 'utf8')::jsonb ->> 'message_id' = (select id::text from t_pmsg)),
+  1,
+  'a new message calls the push function once, with its secret'
+);
+
+-- Nobody left to notify: no call at all.
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000a');
+select unregister_push('https://fcm.googleapis.com/fcm/send/ama-browser');
+select is((select count(*)::int from push_subscriptions), 0, 'you can remove your own device');
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000b');
+select set_chat_muted((select id from t_push), true);
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000c');
+insert into messages (chat_id, kind, body) values ((select id from t_push), 'text', '{"text":"Anyone?"}');
+select pg_temp.act_as_admin();
+select is((select count(*)::int from net.http_request_queue where url = 'http://push.test/push'), 1, 'no call when nobody can be notified');
 
 select pg_temp.act_as_admin();
 select * from finish();
