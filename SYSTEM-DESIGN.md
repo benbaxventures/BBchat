@@ -271,7 +271,7 @@ flowchart LR
 |---|---|---|
 | 2: publish the demo | BB-07, BB-08, BB-09, BB-10, BB-11, BB-12, BB-13, BB-15, BB-16, BB-17 | 3–5 days |
 | 2.5: code health | Split `App.jsx` into screen files, ESLint, Playwright smoke tests in CI (BB-20) | 2–3 days |
-| 3: v2 MVP | Auth, chats and messages with realtime, profiles, photos and voice notes ✅ built and tested locally (web app and mobile app); push still to do | 3–5 weeks |
+| 3: v2 MVP | Auth, chats and messages with realtime, profiles, photos and voice notes, notifications when closed (Web Push + Expo), block and report, Delete my account, privacy policy and terms (drafts) ✅ built and tested locally (web app and mobile app). Going live: [LAUNCH.md](LAUNCH.md) | 3–5 weeks |
 | 3+: payments | Provider onboarding, payments service, webhook verification | 2–4 weeks + provider approval time |
 
 ---

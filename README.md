@@ -4,11 +4,13 @@ BBchat is a chat app for BENBAX (Katamanso / Apolonia / Tema, Ghana), in three p
 
 - **Web app** ([app/](app/)): phone + code sign-in, chats, status, calls, channels, communities, settings and a plugins panel (payments, polls, games, translate, scheduler and more). Installable on phones as a web app.
 - **Mobile app** ([mobile/](mobile/)): the iPhone / Android app (Expo + React Native). See [mobile/README.md](mobile/README.md).
-- **Backend** ([supabase/](supabase/)): accounts, chats, messages, photos and voice notes. See [supabase/README.md](supabase/README.md).
+- **Backend** ([supabase/](supabase/)): accounts, chats, messages, photos and voice notes, notifications, safety. See [supabase/README.md](supabase/README.md).
+
+**Going live:** [LAUNCH.md](LAUNCH.md) lists what BENBAX has to do, in order, to put BBchat in front of real people.
 
 > ⚠️ **Status: two modes in one app.**
 > **Demo mode** (the default): no server. Messages are not sent to anyone and get canned replies; chats are **saved on your own device** (BB-07) until you log out. Payments are always DEMO.
-> **Live mode** (when built with the BBchat backend settings, in the web app and the mobile app): real sign-in by SMS code, real chats between people (phone app ↔ web app too), messages, photos and voice notes delivered live. See [supabase/README.md](supabase/README.md). The real backend is built and tested locally but **not set up for BENBAX yet** (needs a Supabase project and an SMS provider).
+> **Live mode** (when built with the BBchat backend settings, in the web app and the mobile app): real sign-in by SMS code, real chats between people (phone app ↔ web app too), messages, photos and voice notes delivered live, notifications when the app is closed, block and report, Delete my account, and a privacy policy and terms. See [supabase/README.md](supabase/README.md). The real backend is built and tested locally but **not set up for BENBAX yet**: the steps are in [LAUNCH.md](LAUNCH.md).
 > Review issues (see [ISSUES.md](ISSUES.md)): web app BB-01 to BB-20 all fixed; mobile app BB-21 to BB-36 fixed except BB-34 (needs a check on an Android phone) and BB-35 (app ID, a decision for BENBAX). The plan to a real product is in [SYSTEM-DESIGN.md](SYSTEM-DESIGN.md).
 
 ---
@@ -67,12 +69,12 @@ BBchat/
 │   ├── App.tsx                screens and state
 │   ├── src/                   dates, phone numbers, saved data, sample chats; backend/ (live mode); screens/SignIn.tsx
 │   └── tests/                 unit/, e2e/ (web build at phone size), live/ (phone app ↔ web app)
-├── supabase/                  the backend: database migrations, tests, local stack (see its README)
+├── supabase/                  the backend: database migrations, push function, tests, local stack (see its README)
 ├── vercel.json                hosting (the only host: BB-12)
 ├── .github/workflows/ci.yml   checks on every push: web app, mobile app, backend (publishes nothing)
 ├── docs/                      architecture diagram
 ├── proof/                     before/after proof reports for management
-├── README.md · ISSUES.md · SYSTEM-DESIGN.md
+├── README.md · ISSUES.md · SYSTEM-DESIGN.md · LAUNCH.md
 └── BBchat-Review-and-Fix-Plan.docx
 ```
 
@@ -114,6 +116,10 @@ Legend: ✅ works · 🟡 simulated (demo only) · ❌ not working
 | Send message + reply | 🟡 / ✅ | Demo: canned reply. Live mode: real people, delivered live |
 | Live mode: SMS sign-in, chats, groups, polls, unread counts | ✅ | Tested locally with two people (`npm run test:live`); needs BENBAX's Supabase project to go live |
 | Live mode: photos and voice notes | ✅ | Private storage, members only, up to 10 MB; tested web ↔ web and phone app ↔ web |
+| Live mode: notifications when the app is closed | ✅ | Web Push (browsers) and Expo push (phones); mute a chat to silence it; tapping opens the chat. Needs the push keys and function on the real project ([LAUNCH.md](LAUNCH.md) step 6) |
+| Live mode: block and report | ✅ | Contact / group info (web), chat options (phone). Blocked people can't message you; reports go to BENBAX's dashboard |
+| Live mode: Delete my account | ✅ | Settings (web), profile (phone), after typing DELETE. Removes profile, messages, photos, voice notes |
+| Privacy policy and terms | 🟡 | Drafts at /privacy and /terms, linked at sign-up and in Settings; BENBAX's details and a lawyer's review still needed ([LAUNCH.md](LAUNCH.md) step 8) |
 | Mobile app (iPhone / Android) | ✅ | Demo and live mode; tested on its web build; store builds need an Expo account ([mobile/README.md](mobile/README.md)) |
 | Saved after reload, cleared on log out | ✅ | BB-07 |
 | Install on phone, open offline | ✅ | BB-08 (needs HTTPS, so on the live site) |
@@ -123,7 +129,7 @@ Legend: ✅ works · 🟡 simulated (demo only) · ❌ not working
 | Calls | 🟡 | "On call" pill only |
 | Status, Channels, Communities, polls, games, translate, scheduler | 🟡 | Local demo only |
 | Theme (Light / Dark), Wallpaper | ✅ | BB-04 |
-| Notifications | ✅ | Asks the browser; replies in the background show a notification (BB-18) |
+| Notifications | ✅ | Asks the browser; replies in the background show a notification (BB-18). Live mode: also when BBchat is closed |
 | Chat lock | ✅ | 4-digit PIN when the app opens and after 1 min in the background (BB-18) |
 | Scheduler | ✅ | Starts at now + 1 h; sends while the app is open (BB-19) |
 | Dates and times | ✅ | "Today", "Yesterday", weekday, from the real date (BB-19) |
@@ -185,7 +191,7 @@ Vercel is the **only** hosting setup (BB-12). It builds the app from source on e
 1. In Vercel, **import** the GitHub repository. Leave the settings empty; `vercel.json` provides them (install `npm ci --prefix app`, build `npm run build --prefix app`, output `app/dist`).
 2. Choose the **production branch** (`main`). Other branches and pull requests get preview links automatically.
 3. Optional, analytics (BB-15): in **Settings → Environment Variables** add `VITE_GA_MEASUREMENT_ID` = your GA4 Measurement ID (`G-…`), then redeploy. Without it, no analytics code runs and no consent banner shows.
-4. Live mode (when the backend is set up): add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` the same way. Steps: [supabase/README.md](supabase/README.md).
+4. Live mode (when the backend is set up): add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` and `VITE_VAPID_PUBLIC_KEY` (notifications) the same way. Steps: [supabase/README.md](supabase/README.md) and [LAUNCH.md](LAUNCH.md).
 5. Add the domain `bbchat.benbaxco.com`, then create a DNS record `CNAME bbchat → cname.vercel-dns.com` at your DNS provider (Cloudflare: proxy **DNS only** while the certificate is issued).
 
 Only `app/dist` is published. `proof/`, `docs/` and the markdown files are **never** served.
@@ -198,7 +204,9 @@ Only `app/dist` is published. `proof/`, `docs/` and the markdown files are **nev
 - [x] BB-07 to BB-14 fixed (saving, install/offline, metadata, no fake dashboard, cleanup, one host, size, docs)
 - [x] BB-15 to BB-20 fixed (consent-based analytics, safe areas, code paste + phone numbers, notifications + chat lock, real dates, lint + tests in CI)
 - [x] Only the app is published (`outputDirectory: app/dist`)
+- [x] Privacy policy and terms (drafts), block and report, notifications when closed, Delete my account
 - [ ] Vercel project created and domain connected (needs BENBAX's Vercel and DNS access)
+- [ ] Everything else before real people use it: [LAUNCH.md](LAUNCH.md)
 
 ---
 
@@ -208,7 +216,7 @@ Only `app/dist` is published. `proof/`, `docs/` and the markdown files are **nev
 
 **[app/public/manifest.webmanifest](app/public/manifest.webmanifest)**: name "BBchat by BENBAX", `start_url` and `scope` `/`, standalone display, theme `#075E54`, 192, 512 and maskable 512 icons.
 
-**[app/public/sw.js](app/public/sw.js)**: cache `bbchat-v3`. On install it caches the app shell plus the current JS and CSS. Pages are network-first (fresh when online, cached when offline); same-origin files are cache-first. Old caches are deleted on activate. Tapping a notification focuses or opens the app (BB-18). **Change the `CACHE` name whenever `sw.js` itself changes.**
+**[app/public/sw.js](app/public/sw.js)**: cache `bbchat-v5`. On install it caches the app shell plus the current JS and CSS. Pages are network-first (fresh when online, cached when offline); same-origin files are cache-first. Old caches are deleted on activate. In live mode it also shows the notifications the server pushes while BBchat is closed (not while the app is on screen). Tapping a notification focuses or opens the app on that chat (BB-18). **Change the `CACHE` name whenever `sw.js` itself changes.**
 
 **[.github/workflows/ci.yml](.github/workflows/ci.yml)**: on every push and pull request it runs `npm ci`, `npm audit --omit=dev`, lint, the format check, unit tests, `npm run build`, checks the build output, then the Playwright smoke tests (the report is kept when one fails). It deploys nothing.
 
@@ -232,6 +240,7 @@ Fonts: Sora and Plus Jakarta Sans (variable, self-hosted via `@fontsource-variab
 
 * **[ISSUES.md](ISSUES.md)**: all 20 issues (BB-01 to BB-20) by priority, each with its fix and how it was verified.
 * **[SYSTEM-DESIGN.md](SYSTEM-DESIGN.md)**: goals, current system, target v2 (real accounts and messaging), roadmap, decisions needed.
+* **[LAUNCH.md](LAUNCH.md)**: the steps to go live with real people, in order.
 * **[proof/](proof)**: before/after reports for management (Week 2: BB-01 to BB-06; Week 3: BB-07 to BB-14).
 
 ---

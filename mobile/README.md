@@ -22,10 +22,13 @@ Never put the `service_role` key in the app. In live mode:
 - **Sign in:** phone number (Ghana by default; Nigeria, UK, USA too), SMS code, then your name the first time.
 - **Chats:** start one with a phone number or an address-book contact; make groups from numbers (numbers not on BBchat are reported, not added). Messages arrive live; unread counts and a notification while the app is open (not for a muted chat).
 - **Messages:** text, replies (the quoted text travels with the message), current location, **photos** (library or camera) and **voice notes** (tap the mic, then tap stop to send), stored in the backend's private storage. Each shows **Sending…**, **✓** (stored on the server; not "read") or **Not sent · Tap to retry**. Polls and demo payments made in the web app show as text.
-- **Kept on this phone:** pin, archive, mute, the profile picture, status updates (marked as a preview), the dashboard.
-- **Not yet:** documents, reactions and stars shared with others, deleting for everyone, calls, alerts when the app is closed (push).
+- **Notifications:** while the app is open, a notice for messages in other chats; when it is closed, a push notification from the server (once notifications are allowed and the build has push set up: `eas init` and `eas credentials`, see [LAUNCH.md](../LAUNCH.md) step 12). Tapping one opens the chat. **Mute** (chat options) is saved on the server, so a muted chat stays quiet everywhere.
+- **Safety:** block or report a person from the chat options (in a group, pick the member to report).
+- **Delete my account:** in the profile, after typing DELETE. Removes the profile, messages, photos and voice notes from the server.
+- **Kept on this phone:** pin, archive, the profile picture, status updates (marked as a preview), the dashboard.
+- **Not yet:** documents, reactions and stars shared with others, deleting for everyone, calls.
 
-Try it locally: start the backend (`supabase/local/up.sh` from the repository root), put the two values it prints into `mobile/.env.local` (as `EXPO_PUBLIC_…`), then `npm run web` and sign in with +233 20 000 0001 … 0019, code 123456 (no SMS is sent). `npm run test:live` runs a live chat between this app and the web app against that backend.
+Try it locally: start the backend (`supabase/local/up.sh` from the repository root), put the two values it prints into `mobile/.env.local` (as `EXPO_PUBLIC_…`), then `npm run web` and sign in with +233 20 000 0001 … 0029, code 123456 (no SMS is sent). `npm run test:live` runs a live chat between this app and the web app against that backend.
 
 ## Checks
 
