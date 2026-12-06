@@ -1,9 +1,10 @@
 // Live mode sign-in: phone number → 6-digit SMS code → your name (first time only).
 // The same flow and number rules as the web app; the backend is Supabase Auth (phone OTP).
 import React, { useState } from "react";
-import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { friendlyError } from "../backend/api.ts";
 import type { Live } from "../backend/useLive.ts";
+import { PRIVACY_URL, TERMS_URL } from "../legal.ts";
 import { normalisePhone, otpDigits, PHONE_RULES } from "../phone.ts";
 import { palette } from "../theme.ts";
 
@@ -135,6 +136,17 @@ export function SignIn({ live }: { live: Live }) {
             </View>
             {info.ok && <Text style={styles.hint}>We’ll text {info.display}</Text>}
             <Button label={busy ? "Sending…" : "Send code"} onPress={sendCode} disabled={busy || !phone.trim()} />
+            <Text style={styles.legal}>
+              By continuing you agree to BBchat’s{" "}
+              <Text style={styles.legalLink} accessibilityRole="link" onPress={() => void Linking.openURL(TERMS_URL)}>
+                Terms of use
+              </Text>{" "}
+              and{" "}
+              <Text style={styles.legalLink} accessibilityRole="link" onPress={() => void Linking.openURL(PRIVACY_URL)}>
+                Privacy policy
+              </Text>
+              .
+            </Text>
           </>
         ) : (
           <>
@@ -224,6 +236,8 @@ const styles = StyleSheet.create({
   buttonText: { color: palette.white, fontSize: 16, fontWeight: "800" },
   links: { flexDirection: "row", justifyContent: "space-between", marginTop: 18 },
   link: { color: palette.deepGreen, fontSize: 14, fontWeight: "700" },
+  legal: { color: palette.muted, fontSize: 12, lineHeight: 18, marginTop: 14, textAlign: "center" },
+  legalLink: { color: palette.deepGreen, fontWeight: "700", textDecorationLine: "underline" },
   spinner: { marginTop: 16 },
   error: { color: palette.danger, fontSize: 14, marginTop: 14, textAlign: "center" },
 });

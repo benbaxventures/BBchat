@@ -134,3 +134,14 @@ test("the dashboard has no Bitcoin card (BB-23)", async ({ page }) => {
   await expect(page.getByText("Chat activity on this phone.")).toBeVisible();
   await expect(page.getByText(/Bitcoin|BTC/)).toHaveCount(0);
 });
+
+test("the profile links to the privacy policy and terms", async ({ page, context }) => {
+  // the website isn't live in tests: answer for it
+  await context.route("https://bbchat.benbaxco.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<h1>Privacy policy</h1>" }));
+  await openApp(page);
+  await page.getByRole("button", { name: "Open your profile" }).click();
+  const link = page.getByRole("link", { name: /Privacy policy and terms/ });
+  await expect(link).toBeVisible();
+  const [popup] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+  expect(popup.url()).toBe("https://bbchat.benbaxco.com/privacy");
+});

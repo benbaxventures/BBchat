@@ -243,3 +243,28 @@ test("a long chat scrolls inside the window; the message box stays on screen", a
   }));
   expect(page_.height).toBeLessThanOrEqual(page_.window + 1);
 });
+
+test("privacy policy and terms: linked before sign-up, readable on their own", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("link", { name: "Terms of use" }),
+  ).toHaveAttribute("href", "/terms");
+  await expect(
+    page.getByRole("link", { name: "Privacy policy" }),
+  ).toHaveAttribute("href", "/privacy");
+  await page.goto("/privacy");
+  await expect(
+    page.getByRole("heading", { name: "Privacy policy", level: 1 }),
+  ).toBeVisible();
+  await expect(page.locator(".lead")).toContainText("not end-to-end encrypted");
+  await page.getByRole("link", { name: "Terms of use" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Terms of use", level: 1 }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "← Back to BBchat" }).click();
+  await expect(
+    page.getByRole("button", { name: /Agree and Continue/ }),
+  ).toBeVisible();
+});

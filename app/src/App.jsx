@@ -998,10 +998,28 @@ export default function App({ onReset }) {
               >
                 Agree and Continue →
               </button>
-              <p className="text-[11px] text-white/45 text-center mt-3">
+              <p className="text-[11px] text-white/60 text-center mt-3">
                 {LIVE
-                  ? "By continuing you agree to BBchat’s terms of use."
-                  : "By continuing you agree to the BBchat local preview terms."}
+                  ? "By continuing you agree to BBchat’s "
+                  : "This is a local preview. By continuing you agree to BBchat’s "}
+                <a
+                  href="/terms"
+                  target="_blank"
+                  rel="noopener"
+                  className="underline"
+                >
+                  Terms of use
+                </a>{" "}
+                and{" "}
+                <a
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener"
+                  className="underline"
+                >
+                  Privacy policy
+                </a>
+                .
               </p>
             </div>
           </div>
@@ -3375,6 +3393,12 @@ export default function App({ onReset }) {
                 (setDarkMode(!darkMode),
                   showToast(darkMode ? "Light theme" : "Dark theme"));
               },
+            },
+            {
+              icon: FileTextIcon,
+              label: "Privacy policy and terms",
+              desc: "What BBchat stores, who sees it, and the rules",
+              fn: () => window.open("/privacy", "_blank", "noopener"),
             },
             {
               icon: CircleHelpIcon,

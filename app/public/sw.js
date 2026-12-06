@@ -3,7 +3,7 @@
 // - Built files in /assets/ (JS, CSS, fonts, images) have content hashes in their names, so they are cached.
 // Bump CACHE when this file's logic changes; old caches are deleted on activate.
 
-const CACHE = "bbchat-v3";
+const CACHE = "bbchat-v4";
 const SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -46,8 +46,11 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put("/", copy));
+          // only the app itself is the offline copy, not /privacy or /terms
+          if (res.ok && url.pathname === "/") {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put("/", copy));
+          }
           return res;
         })
         .catch(async () => (await caches.match("/")) || Response.error()),

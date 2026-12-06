@@ -49,6 +49,7 @@ import type { Chat, ConnectionEvent, Contact, Message, StatusUpdate } from "./sr
 import { makeSeedChats, makeSeedStatuses, SAMPLE_COMMUNITY_ID, SAMPLE_CONTACTS } from "./src/seed.ts";
 import { loadSaved, saveProfilePhoto, saveState } from "./src/storage.ts";
 import { clock, dayAndClock, dayLabel, formatChatTime, MINUTE, voiceLength } from "./src/time.ts";
+import { PRIVACY_URL } from "./src/legal.ts";
 import { palette } from "./src/theme.ts";
 import { friendlyError, LIVE, mediaUrl, uploadMedia } from "./src/backend/api.ts";
 import { useLive } from "./src/backend/useLive.ts";
@@ -1725,6 +1726,14 @@ export default function App() {
                   <Text style={styles.notificationTestText}>Send test notification</Text>
                 </Pressable>
               )}
+              <Pressable accessibilityRole="link" style={styles.profileInfoRow} onPress={() => void Linking.openURL(PRIVACY_URL)}>
+                <Ionicons name="document-text-outline" size={20} color={palette.deepGreen} />
+                <View style={styles.profileActionCopy}>
+                  <Text style={styles.profileInfoText}>Privacy policy and terms</Text>
+                  <Text style={styles.profileActionDetail}>What BBchat stores, who sees it, and the rules</Text>
+                </View>
+                <Ionicons name="open-outline" size={17} color={palette.muted} />
+              </Pressable>
               <View style={styles.profileInfoRow}><Ionicons name="cloud-offline-outline" size={20} color={palette.deepGreen} /><Text style={styles.profileInfoText}>{LIVE ? "New messages show a notification while BBchat is open. Alerts when it is closed need push set up (coming later)." : "Remote push and message sync need a server and push credentials."}</Text></View>
               {LIVE && (
                 <Pressable accessibilityRole="button" style={styles.signOutButton} onPress={() => void signOut()}>

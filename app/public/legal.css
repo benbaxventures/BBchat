@@ -1,0 +1,90 @@
+/* Privacy policy and terms pages (static, outside the app). */
+:root {
+  --bg: #f6f8f7;
+  --card: #ffffff;
+  --text: #0a1931;
+  --muted: #55636b;
+  --line: #dfe6e3;
+  --link: #075e54;
+  --fill: #fff3b0;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b141a;
+    --card: #111b21;
+    --text: #e9edef;
+    --muted: #9aa8b0;
+    --line: #26343c;
+    --link: #25d366;
+    --fill: #5c4a00;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+main {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: calc(24px + env(safe-area-inset-top)) 16px calc(48px + env(safe-area-inset-bottom));
+}
+h1 {
+  font-size: 2rem;
+  line-height: 1.2;
+  margin: 8px 0 4px;
+}
+h2 {
+  font-size: 1.2rem;
+  margin: 32px 0 8px;
+}
+a {
+  color: var(--link);
+}
+.back {
+  margin: 0;
+  font-weight: 600;
+}
+.meta {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin-top: 0;
+}
+.lead {
+  font-size: 1.05rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+}
+mark.fill {
+  background: var(--fill);
+  color: inherit;
+  padding: 0 3px;
+  border-radius: 3px;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--card);
+  font-size: 0.95rem;
+}
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+}
+th {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+ul ul {
+  margin-top: 4px;
+}
