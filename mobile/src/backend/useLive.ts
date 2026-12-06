@@ -36,6 +36,7 @@ export function useLive({
   const [profile, setProfile] = React.useState<api.Profile | null>(null);
   const [chats, setChats] = React.useState<Chat[]>([]);
   const [connection, setConnection] = React.useState<Connection>("connecting");
+  const [blocked, setBlocked] = React.useState<string[]>([]); // ids of the people you blocked
 
   const meRef = React.useRef<string | null>(null);
   const chatsRef = React.useRef<Chat[]>(chats);
@@ -120,13 +121,15 @@ export function useLive({
         setMe(null);
         setProfile(null);
         setChats([]);
+        setBlocked([]);
         setStatus("signedOut");
         return null;
       }
       meRef.current = session.user.id;
       setMe(session.user.id);
-      const p = await api.getProfile(session.user.id);
+      const [p, ids] = await Promise.all([api.getProfile(session.user.id), api.listBlocked().catch(() => [] as string[])]);
       setProfile(p);
+      setBlocked(ids);
       setStatus("signedIn");
       await refreshChats();
       return p;
@@ -351,12 +354,38 @@ export function useLive({
     }
   }, [applySession]);
 
+  const block = React.useCallback(async (userId: string) => {
+    await api.block(userId);
+    setBlocked((ids) => (ids.includes(userId) ? ids : [...ids, userId]));
+  }, []);
+
+  const unblock = React.useCallback(async (userId: string) => {
+    await api.unblock(userId);
+    setBlocked((ids) => ids.filter((id) => id !== userId));
+  }, []);
+
+  const reportUser = React.useCallback((userId: string, reason: string) => api.reportUser(userId, reason), []);
+
+  /** A chat's members by account id (fetched if the chat hasn't been opened yet). */
+  const membersOf = React.useCallback(async (chatId: string) => {
+    const known = membersRef.current[chatId];
+    if (known && Object.keys(known).length) return known;
+    const members = await api.listMembers(chatId);
+    membersRef.current[chatId] = members;
+    return members;
+  }, []);
+
   return {
     status,
     me,
     profile,
     chats,
     connection,
+    blocked,
+    block,
+    unblock,
+    reportUser,
+    membersOf,
     sendCode,
     verifyCode,
     saveProfile,

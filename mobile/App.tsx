@@ -52,6 +52,7 @@ import { clock, dayAndClock, dayLabel, formatChatTime, MINUTE, voiceLength } fro
 import { PRIVACY_URL } from "./src/legal.ts";
 import { palette } from "./src/theme.ts";
 import { friendlyError, LIVE, mediaUrl, uploadMedia } from "./src/backend/api.ts";
+import type { Member } from "./src/backend/api.ts";
 import { useLive } from "./src/backend/useLive.ts";
 import { displayPhone, phoneFromContact } from "./src/phone.ts";
 import { Connecting, SignIn } from "./src/screens/SignIn.tsx";
@@ -160,6 +161,9 @@ function MessageAudio({ uri, path, fromMe, durationMs }: { uri?: string; path?: 
   return source ? <AudioNote uri={source} fromMe={fromMe} durationMs={durationMs} /> : <ActivityIndicator color={palette.deepGreen} />;
 }
 
+// Live mode: why a person is being reported (the same list as the web app).
+const REPORT_REASONS = ["Spam or adverts", "Scam or fraud", "Harassment or threats", "Inappropriate content", "Pretending to be someone else", "Something else"];
+
 export default function App() {
   const [chats, setChats] = useState<Chat[]>(() => makeSeedChats());
   const [statuses, setStatuses] = useState<StatusUpdate[]>(() => makeSeedStatuses());
@@ -180,6 +184,14 @@ export default function App() {
   const [groupMembers, setGroupMembers] = useState<string[]>([]);
   const [inboxFilter, setInboxFilter] = useState<InboxFilter>("all");
   const [chatActionId, setChatActionId] = useState<string | null>(null);
+  // Live mode: report a person (from chat options).
+  const [reportTarget, setReportTarget] = useState<{ id: string; name: string } | null>(null);
+  const [reportReason, setReportReason] = useState("");
+  const [reportNote, setReportNote] = useState("");
+  const [reportAlsoBlock, setReportAlsoBlock] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [memberPicker, setMemberPicker] = useState<{ chatName: string; members: [string, Member][] } | null>(null);
   const [deleteChatId, setDeleteChatId] = useState<string | null>(null);
   const [messageAction, setMessageAction] = useState<{ chatId: string; messageId: string } | null>(null);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
@@ -615,6 +627,59 @@ export default function App() {
     setChatActionId(null);
   };
 
+  // Live mode: block and report.
+  const isBlocked = (chat?: Chat) => Boolean(chat?.otherId && live.blocked.includes(chat.otherId));
+  const toggleBlock = async (chat: Chat) => {
+    const id = chat.otherId;
+    if (!id) return;
+    const blocking = !live.blocked.includes(id);
+    setChatActionId(null);
+    try {
+      await (blocking ? live.block(id) : live.unblock(id));
+      setStorageError(blocking ? `You blocked ${chat.name}. They can’t message you or add you to groups.` : `You unblocked ${chat.name}.`);
+    } catch (e) {
+      setStorageError(friendlyError(e));
+    }
+  };
+  const startReport = (id: string, name: string) => {
+    setChatActionId(null);
+    setMemberPicker(null);
+    setReportReason("");
+    setReportNote("");
+    setReportAlsoBlock(false);
+    setReportError(null);
+    setReportTarget({ id, name });
+  };
+  const pickMemberToReport = async (chat: Chat) => {
+    setChatActionId(null);
+    try {
+      const members = await live.membersOf(chat.id);
+      setMemberPicker({ chatName: chat.name, members: Object.entries(members).filter(([id]) => id !== live.me) });
+    } catch (e) {
+      setStorageError(friendlyError(e));
+    }
+  };
+  const sendReport = async () => {
+    if (!reportTarget) return;
+    if (!reportReason) {
+      setReportError("Choose what is wrong.");
+      return;
+    }
+    const note = reportNote.trim().slice(0, 400);
+    setReportBusy(true);
+    try {
+      await live.reportUser(reportTarget.id, note ? `${reportReason}: ${note}` : reportReason);
+      if (reportAlsoBlock && !live.blocked.includes(reportTarget.id)) await live.block(reportTarget.id);
+      setStorageError(reportAlsoBlock ? `Report sent and ${reportTarget.name} blocked. BENBAX will review it.` : "Report sent. BENBAX will review it.");
+      setReportTarget(null);
+    } catch (e) {
+      setReportError(friendlyError(e));
+    } finally {
+      setReportBusy(false);
+    }
+  };
+  const memberName = (m: Member) => m.name || displayPhone(m.phone ?? "");
+
   const handleMessageAction = (action: "reply" | "react" | "star" | "delete") => {
     if (!messageAction) return;
     const { chatId, messageId } = messageAction;
@@ -990,6 +1055,11 @@ export default function App() {
               <Pressable accessibilityRole="button" onPress={() => showCallNotice("Voice")} style={styles.headerAction} hitSlop={8} accessibilityLabel="Voice call">
                 <Ionicons name="call-outline" size={21} color={palette.deepGreen} />
               </Pressable>
+              {LIVE && (
+                <Pressable accessibilityRole="button" onPress={() => setChatActionId(activeChat.id)} style={styles.headerAction} hitSlop={8} accessibilityLabel="Chat options">
+                  <Ionicons name="ellipsis-vertical" size={20} color={palette.deepGreen} />
+                </Pressable>
+              )}
             </View>
             {storageError && (
               <Pressable accessibilityRole="button" onPress={() => setStorageError(null)} style={styles.storageNotice} accessibilityHint="Dismisses this notice">
@@ -1112,6 +1182,14 @@ export default function App() {
                 </Pressable>
               </View>
             )}
+            {LIVE && !activeChat.isGroup && isBlocked(activeChat) ? (
+              <View style={styles.blockedBar}>
+                <Text style={styles.blockedText}>You blocked {activeChat.name}. They can’t message you.</Text>
+                <Pressable accessibilityRole="button" onPress={() => void toggleBlock(activeChat)} hitSlop={8}>
+                  <Text style={styles.blockedLink}>Unblock</Text>
+                </Pressable>
+              </View>
+            ) : (
             <View style={styles.composer}>
               <Pressable accessibilityRole="button"
                 style={styles.attachButton}
@@ -1144,6 +1222,7 @@ export default function App() {
                 </Pressable>
               )}
             </View>
+            )}
             {recorderState.isRecording && (
               <View style={styles.recordingStatus}>
                 <View style={styles.recordingDot} />
@@ -1572,6 +1651,24 @@ export default function App() {
                       <Ionicons name={selectedChat.muted ? "volume-high-outline" : "volume-mute-outline"} size={20} color={palette.deepGreen} />
                       <Text style={styles.actionText}>{selectedChat.muted ? "Unmute notifications" : "Mute notifications"}</Text>
                     </Pressable>
+                    {LIVE && !selectedChat.isGroup && selectedChat.otherId && (
+                      <>
+                        <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void toggleBlock(selectedChat)}>
+                          <Ionicons name="ban-outline" size={20} color="#B83232" />
+                          <Text style={[styles.actionText, styles.destructiveText]}>{isBlocked(selectedChat) ? `Unblock ${selectedChat.name}` : `Block ${selectedChat.name}`}</Text>
+                        </Pressable>
+                        <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => startReport(selectedChat.otherId!, selectedChat.name)}>
+                          <Ionicons name="flag-outline" size={20} color="#B83232" />
+                          <Text style={[styles.actionText, styles.destructiveText]}>Report {selectedChat.name}</Text>
+                        </Pressable>
+                      </>
+                    )}
+                    {LIVE && selectedChat.isGroup && (
+                      <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => void pickMemberToReport(selectedChat)}>
+                        <Ionicons name="flag-outline" size={20} color="#B83232" />
+                        <Text style={[styles.actionText, styles.destructiveText]}>Report a member</Text>
+                      </Pressable>
+                    )}
                     {!LIVE && (
                       <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => handleChatAction("delete")}>
                         <Ionicons name="trash-outline" size={20} color="#B83232" />
@@ -1583,6 +1680,61 @@ export default function App() {
               })()}
               <Pressable accessibilityRole="button" style={styles.cancelAction} onPress={() => setChatActionId(null)}><Text style={styles.cancelActionText}>Cancel</Text></Pressable>
             </View>
+          </View>
+        </Modal>
+        <Modal visible={memberPicker !== null} animationType="fade" transparent onRequestClose={() => setMemberPicker(null)}>
+          <View style={styles.modalBackdrop}>
+            <View style={styles.actionSheet}>
+              <Text style={styles.sheetTitle}>Report a member</Text>
+              <Text style={styles.sheetSubtitle}>{memberPicker?.chatName}</Text>
+              {memberPicker?.members.map(([id, m]) => (
+                <Pressable key={id} accessibilityRole="button" style={styles.actionRow} onPress={() => startReport(id, memberName(m))} accessibilityLabel={`Report ${memberName(m)}`}>
+                  <Ionicons name="person-outline" size={20} color={palette.deepGreen} />
+                  <Text style={styles.actionText}>{memberName(m)}</Text>
+                </Pressable>
+              ))}
+              {memberPicker?.members.length === 0 && <Text style={styles.sheetSubtitle}>No one else is in this group.</Text>}
+              <Pressable accessibilityRole="button" style={styles.cancelAction} onPress={() => setMemberPicker(null)}><Text style={styles.cancelActionText}>Cancel</Text></Pressable>
+            </View>
+          </View>
+        </Modal>
+        <Modal visible={reportTarget !== null} animationType="fade" transparent onRequestClose={() => setReportTarget(null)}>
+          <View style={styles.modalBackdrop}>
+            <ScrollView contentContainerStyle={styles.reportScroll} keyboardShouldPersistTaps="handled">
+              <View style={styles.actionSheet}>
+                <Text style={styles.sheetTitle}>Report {reportTarget?.name}</Text>
+                <Text style={styles.sheetSubtitle}>BENBAX reviews every report. {reportTarget?.name} isn’t told who sent it.</Text>
+                <View accessibilityRole="radiogroup" accessibilityLabel="What is wrong?">
+                  {REPORT_REASONS.map((reason) => (
+                    <Pressable key={reason} accessibilityRole="radio" accessibilityState={{ checked: reportReason === reason }} accessibilityLabel={reason} style={styles.actionRow} onPress={() => { setReportReason(reason); setReportError(null); }}>
+                      <Ionicons name={reportReason === reason ? "radio-button-on" : "radio-button-off"} size={20} color={palette.deepGreen} />
+                      <Text style={styles.actionText}>{reason}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <TextInput
+                  value={reportNote}
+                  onChangeText={setReportNote}
+                  placeholder="More detail (optional)"
+                  accessibilityLabel="More detail (optional)"
+                  placeholderTextColor="#94A09A"
+                  style={[styles.groupNameInput, styles.reportNote]}
+                  maxLength={400}
+                  multiline
+                />
+                {reportTarget && !live.blocked.includes(reportTarget.id) && (
+                  <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: reportAlsoBlock }} style={styles.actionRow} onPress={() => setReportAlsoBlock(!reportAlsoBlock)}>
+                    <Ionicons name={reportAlsoBlock ? "checkbox" : "square-outline"} size={20} color={palette.deepGreen} />
+                    <Text style={styles.actionText}>Also block {reportTarget.name}</Text>
+                  </Pressable>
+                )}
+                {reportError && <Text accessibilityRole="alert" style={styles.reportError}>{reportError}</Text>}
+                <Pressable accessibilityRole="button" style={styles.deleteConfirmButton} onPress={() => void sendReport()} disabled={reportBusy}>
+                  <Text style={styles.deleteConfirmText}>{reportBusy ? "Sending…" : "Send report"}</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" style={styles.cancelAction} onPress={() => setReportTarget(null)}><Text style={styles.cancelActionText}>Cancel</Text></Pressable>
+              </View>
+            </ScrollView>
           </View>
         </Modal>
         <Modal visible={deleteChatId !== null} animationType="fade" transparent onRequestClose={() => setDeleteChatId(null)}>
@@ -2177,6 +2329,12 @@ const styles = StyleSheet.create({
   actionRow: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 13, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },
   actionText: { color: palette.ink, fontSize: 14, fontWeight: "600" },
   destructiveText: { color: "#B83232" },
+  blockedBar: { flexDirection: "row", alignItems: "center", justifyContent: "center", flexWrap: "wrap", gap: 8, paddingHorizontal: 16, paddingVertical: 16, backgroundColor: palette.white },
+  blockedText: { color: palette.ink, fontSize: 13 },
+  blockedLink: { color: palette.deepGreen, fontSize: 13, fontWeight: "800", textDecorationLine: "underline" },
+  reportScroll: { flexGrow: 1, justifyContent: "flex-end" },
+  reportNote: { height: 72, paddingTop: 12, marginTop: 8, textAlignVertical: "top" },
+  reportError: { color: "#B83232", fontSize: 13, marginTop: 10 },
   cancelAction: { minHeight: 44, alignItems: "center", justifyContent: "center", marginTop: 5 },
   cancelActionText: { color: palette.deepGreen, fontSize: 14, fontWeight: "700" },
   quickReactions: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 15 },

@@ -17,8 +17,8 @@ const secret = randomBytes(32).toString("hex");
 const exp = Math.floor(Date.now() / 1000) + 10 * 365 * 24 * 3600;
 const anon = sign({ iss: "supabase", role: "anon", exp }, secret);
 const service = sign({ iss: "supabase", role: "service_role", exp }, secret);
-// Test phone numbers (Ghana format, +233 20 000 000N), all with sign-in code 123456.
-const testOtp = Array.from({ length: 9 }, (_, i) => `23320000000${i + 1}:123456`).join(",");
+// Test phone numbers (Ghana format, +233 20 000 0001 … 0019), all with sign-in code 123456.
+const testOtp = Array.from({ length: 19 }, (_, i) => `2332000000${String(i + 1).padStart(2, "0")}:123456`).join(",");
 
 writeFileSync(
   file,

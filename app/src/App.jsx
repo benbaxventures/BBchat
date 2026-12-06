@@ -333,6 +333,69 @@ export default function App({ onReset }) {
     },
     onError: (text) => setToast(text),
   });
+  // Live mode: report a person (contact / group info sheet).
+  const [reportFor, setReportFor] = React.useState(null), // { id, name }
+    [reportReason, setReportReason] = React.useState(""),
+    [reportNote, setReportNote] = React.useState(""),
+    [reportBlock, setReportBlock] = React.useState(false);
+  // ---- Live mode: contact / group info, block and report ----
+  const REPORT_REASONS = [
+    "Spam or adverts",
+    "Scam or fraud",
+    "Harassment or threats",
+    "Inappropriate content",
+    "Pretending to be someone else",
+    "Something else",
+  ];
+  const iBlocked = (chat) =>
+    Boolean(chat?.otherId) && live.blocked.includes(chat.otherId);
+  const openChatInfo = () => {
+    (setReportFor(null), setFormError(""), setSheet("chatinfo"));
+  };
+  const toggleBlock = async (userId, name) => {
+    if (!userId) return;
+    const blocking = !live.blocked.includes(userId);
+    setBusy(true);
+    try {
+      await (blocking ? live.block(userId) : live.unblock(userId));
+      showToast(
+        blocking
+          ? `You blocked ${name}. They can’t message you or add you to groups.`
+          : `You unblocked ${name}.`,
+      );
+    } catch (e) {
+      showToast(friendlyError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const startReport = (id, name) => {
+    (setReportFor({ id, name }), setReportReason(""), setReportNote(""));
+    (setReportBlock(false), setFormError(""));
+  };
+  const sendReport = async () => {
+    if (!reportReason) return setFormError("Choose what is wrong.");
+    const note = reportNote.trim().slice(0, 400);
+    setBusy(true);
+    try {
+      await live.reportUser(
+        reportFor.id,
+        note ? `${reportReason}: ${note}` : reportReason,
+      );
+      if (reportBlock && !live.blocked.includes(reportFor.id))
+        await live.block(reportFor.id);
+      (setSheet(""), setReportFor(null));
+      showToast(
+        reportBlock
+          ? `Report sent and ${reportFor.name} blocked. BENBAX will review it.`
+          : "Report sent. BENBAX will review it.",
+      );
+    } catch (e) {
+      setFormError(friendlyError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const allChats = LIVE ? live.chats : chats;
   const activeChat = LIVE
     ? allChats.find((m) => m.id === activeChatId)
@@ -1838,7 +1901,13 @@ export default function App({ onReset }) {
                                       ? "Chat lock"
                                       : sheet === "newchat"
                                         ? "New chat"
-                                        : "My profile"}
+                                        : sheet === "chatinfo"
+                                          ? reportFor
+                                            ? `Report ${reportFor.name}`
+                                            : activeChat?.group
+                                              ? "Group info"
+                                              : "Contact info"
+                                          : "My profile"}
               </h3>
               <button
                 onClick={() => setSheet("")}
@@ -1847,6 +1916,7 @@ export default function App({ onReset }) {
                 <XIcon />
               </button>
             </div>
+            {sheet === "chatinfo" && LIVE && activeChat && ChatInfo()}
             {sheet === "poll" && (
               <div className="mt-4">
                 <label className="text-xs font-bold text-[var(--muted)]">
@@ -2550,6 +2620,143 @@ export default function App({ onReset }) {
       </div>
     );
   }
+  function ChatInfo() {
+    const chat = activeChat;
+    if (reportFor)
+      return (
+        <div className="mt-4">
+          <p className="text-sm text-[var(--muted)]">
+            BENBAX reviews every report. {reportFor.name} isn’t told who sent
+            it.
+          </p>
+          <fieldset className="mt-4 space-y-2">
+            <legend className="text-xs font-bold text-[var(--muted)]">
+              WHAT IS WRONG?
+            </legend>
+            {REPORT_REASONS.map((r) => (
+              <label
+                key={r}
+                className="flex items-center gap-3 p-3 border border-[var(--line)] rounded-2xl text-sm"
+              >
+                <input
+                  type="radio"
+                  name="report-reason"
+                  checked={reportReason === r}
+                  onChange={() => setReportReason(r)}
+                />
+                {r}
+              </label>
+            ))}
+          </fieldset>
+          <label className="block text-xs font-bold text-[var(--muted)] mt-4">
+            MORE DETAIL (OPTIONAL)
+            <textarea
+              value={reportNote}
+              onChange={(e) => setReportNote(e.target.value)}
+              maxLength={400}
+              rows={3}
+              className="mt-1 w-full bg-[var(--surface)] rounded-2xl p-3 text-sm font-normal text-[var(--ink)] outline-none"
+            />
+          </label>
+          {!live.blocked.includes(reportFor.id) && (
+            <label className="flex items-center gap-3 mt-3 text-sm">
+              <input
+                type="checkbox"
+                checked={reportBlock}
+                onChange={(e) => setReportBlock(e.target.checked)}
+              />
+              Also block {reportFor.name}
+            </label>
+          )}
+          {formError && (
+            <p role="alert" className="text-sm text-red-700 mt-3">
+              {formError}
+            </p>
+          )}
+          <div className="flex gap-2 mt-5">
+            <button
+              onClick={() => setReportFor(null)}
+              className="flex-1 py-3 rounded-2xl bg-[var(--surface)] font-bold"
+            >
+              Back
+            </button>
+            <button
+              onClick={sendReport}
+              disabled={busy}
+              className="flex-1 py-3 rounded-2xl bg-red-700 text-white font-bold disabled:opacity-60"
+            >
+              {busy ? "Sending…" : "Send report"}
+            </button>
+          </div>
+        </div>
+      );
+    if (!chat.group)
+      return (
+        <div className="mt-4">
+          <p className="font-bold">{chat.name}</p>
+          <p className="text-sm text-[var(--muted)]">
+            {displayPhone(chat.otherPhone)}
+          </p>
+          <div className="mt-5 space-y-2">
+            <button
+              onClick={() => toggleBlock(chat.otherId, chat.name)}
+              disabled={busy}
+              className="w-full p-3 rounded-2xl border border-[var(--line)] text-left text-sm font-bold text-red-700"
+            >
+              {iBlocked(chat) ? `Unblock ${chat.name}` : `Block ${chat.name}`}
+            </button>
+            <button
+              onClick={() => startReport(chat.otherId, chat.name)}
+              className="w-full p-3 rounded-2xl border border-[var(--line)] text-left text-sm font-bold text-red-700"
+            >
+              Report {chat.name}
+            </button>
+          </div>
+          <p className="text-xs text-[var(--muted)] mt-3">
+            Blocked people can’t message you or add you to groups. They aren’t
+            told.
+          </p>
+        </div>
+      );
+    const members = Object.entries(live.membersOf(chat.id));
+    return (
+      <div className="mt-4">
+        <p className="font-bold">{chat.name}</p>
+        <p className="text-sm text-[var(--muted)]">
+          {members.length} member{members.length === 1 ? "" : "s"}
+        </p>
+        <ul className="mt-4 space-y-2">
+          {members.map(([id, m]) => (
+            <li
+              key={id}
+              className="flex items-center gap-3 p-3 border border-[var(--line)] rounded-2xl"
+            >
+              <span className="flex-1 min-w-0">
+                <b className="block text-sm truncate">
+                  {id === live.me ? "You" : m.name || displayPhone(m.phone)}
+                  {m.role === "admin" ? " • admin" : ""}
+                </b>
+                <small className="text-[var(--muted)]">
+                  {displayPhone(m.phone)}
+                </small>
+              </span>
+              {id !== live.me && (
+                <button
+                  onClick={() =>
+                    startReport(id, m.name || displayPhone(m.phone))
+                  }
+                  className="text-xs font-bold text-red-700 px-3 py-2 rounded-full bg-[var(--surface)]"
+                  aria-label={`Report ${m.name || displayPhone(m.phone)}`}
+                >
+                  Report
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
   function ChatPane({ mobile = false }) {
     if (!activeChat)
       return (
@@ -2586,7 +2793,12 @@ export default function App({ onReset }) {
           <Avatar chat={activeChat} />
           <button
             className="flex-1 min-w-0 text-left"
-            onClick={() => !LIVE && setSheet("profile")}
+            onClick={() => (LIVE ? openChatInfo() : setSheet("profile"))}
+            aria-label={
+              LIVE
+                ? `${activeChat.group ? "Group" : "Contact"} info: ${activeChat.name}`
+                : undefined
+            }
           >
             <b className="block truncate text-sm sm:text-base">
               {activeChat.name}
@@ -2844,214 +3056,227 @@ export default function App({ onReset }) {
             )}
           </div>
         </div>
-        <div className="bg-[var(--card)] p-2 sm:p-3">
-          {showEmoji && (
-            <div className="flex gap-1 flex-wrap p-2">
-              {[
-                "\uD83D\uDE00",
-                "\uD83D\uDE02",
-                "❤️",
-                "\uD83D\uDE4F",
-                "\uD83D\uDD25",
-                "\uD83D\uDC4F",
-                "\uD83D\uDE0D",
-                "\uD83C\uDDEC\uD83C\uDDED",
-                "\uD83C\uDF89",
-                "\uD83D\uDCBC",
-                "\uD83D\uDE80",
-                "\uD83C\uDF0D",
-                "\uD83D\uDC51",
-                "\uD83D\uDC8E",
-              ].map((C) => (
+        {LIVE && !activeChat.group && iBlocked(activeChat) ? (
+          <div className="bg-[var(--card)] p-4 text-center text-sm">
+            You blocked {activeChat.name}. They can’t message you.{" "}
+            <button
+              onClick={() => toggleBlock(activeChat.otherId, activeChat.name)}
+              className="font-bold text-[#128C7E] underline"
+            >
+              Unblock
+            </button>
+          </div>
+        ) : (
+          <div className="bg-[var(--card)] p-2 sm:p-3">
+            {showEmoji && (
+              <div className="flex gap-1 flex-wrap p-2">
+                {[
+                  "\uD83D\uDE00",
+                  "\uD83D\uDE02",
+                  "❤️",
+                  "\uD83D\uDE4F",
+                  "\uD83D\uDD25",
+                  "\uD83D\uDC4F",
+                  "\uD83D\uDE0D",
+                  "\uD83C\uDDEC\uD83C\uDDED",
+                  "\uD83C\uDF89",
+                  "\uD83D\uDCBC",
+                  "\uD83D\uDE80",
+                  "\uD83C\uDF0D",
+                  "\uD83D\uDC51",
+                  "\uD83D\uDC8E",
+                ].map((C) => (
+                  <button
+                    onClick={() => setDraft(draft + C)}
+                    className="text-2xl p-1.5 hover:scale-110"
+                    key={C}
+                  >
+                    {C}
+                  </button>
+                ))}
+              </div>
+            )}
+            {showAttach && (
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 p-2 pop">
+                {[
+                  ["Document", FileTextIcon, "doc"],
+                  ["Photos", ImageIcon, "photo"],
+                  ["Camera", CameraIcon, "camera"],
+                  ["Poll", ChartColumnIcon, "poll"],
+                  ["Location", MapPinIcon, "location"],
+                  ["Sticker", StickerIcon, "sticker"],
+                  ["GIF", GiftIcon, "gif"],
+                  ["Payment", CreditCardIcon, "pay"],
+                ]
+                  .filter(([, , F]) => !(LIVE && F === "doc"))
+                  .map(([C, T, F]) => (
+                    <button
+                      onClick={() => {
+                        if (LIVE && F === "photo") photoInput.current?.click();
+                        else if (LIVE && F === "camera")
+                          cameraInput.current?.click();
+                        else if (F === "poll") setSheet("poll");
+                        else if (F === "location") setSheet("location");
+                        else if (F === "sticker") setSheet("sticker");
+                        else if (F === "gif") setSheet("gif");
+                        else if (F === "pay") setSheet("pay");
+                        else
+                          (sendMessage(`\uD83D\uDCCE ${C} shared`),
+                            showToast(`${C} shared in chat`));
+                        setShowAttach(false);
+                      }}
+                      className="flex flex-col items-center gap-1 text-[11px] font-bold py-2"
+                      key={C}
+                    >
+                      <span className="w-10 h-10 rounded-full bg-[#e8f6ee] text-[#075E54] grid place-items-center">
+                        <T size={18} />
+                      </span>
+                      {C}
+                    </button>
+                  ))}
+              </div>
+            )}
+            {LIVE && (
+              <>
+                <input
+                  ref={photoInput}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  aria-label="Choose a photo to send"
+                  onChange={(e) => {
+                    sendPhotoFile(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+                <input
+                  ref={cameraInput}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  aria-label="Take a photo to send"
+                  onChange={(e) => {
+                    sendPhotoFile(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+              </>
+            )}
+            {recording && (
+              <div
+                className="flex items-center gap-3 px-3 py-2 mb-2 rounded-full bg-red-50 dark:bg-red-950 text-sm"
+                role="status"
+              >
+                <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse" />
+                <b>
+                  Recording{" "}
+                  {Math.floor((Date.now() - recording.started) / 1000)}s
+                </b>
+                <span className="text-[var(--muted)] flex-1">
+                  Tap the mic again to send
+                </span>
                 <button
-                  onClick={() => setDraft(draft + C)}
-                  className="text-2xl p-1.5 hover:scale-110"
+                  onClick={cancelVoiceNote}
+                  className="font-bold text-red-700"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+            <div className="flex items-end gap-1.5 sm:gap-2">
+              <button
+                onClick={() => setShowEmoji(!showEmoji)}
+                className="p-3 rounded-full hover:bg-[var(--surface)]"
+                aria-label="Emoji"
+              >
+                <SmileIcon />
+              </button>
+              <button
+                onClick={() => setShowAttach(!showAttach)}
+                className="p-3 rounded-full hover:bg-[var(--surface)]"
+                aria-label="Attach"
+              >
+                <PaperclipIcon />
+              </button>
+              <input
+                value={draft}
+                onChange={(C) => setDraft(C.target.value)}
+                onKeyDown={(C) => {
+                  if (C.key === "Enter") sendMessage(draft);
+                }}
+                placeholder="Type a message"
+                className="flex-1 min-w-0 bg-[var(--surface)] rounded-full px-4 py-3 outline-none text-sm"
+              />
+              <button
+                onClick={() => setSheet("game")}
+                className="hidden sm:grid p-3 rounded-full hover:bg-[var(--surface)]"
+                aria-label="Games"
+              >
+                <Gamepad2Icon />
+              </button>
+              <button
+                onClick={() => setSheet("translate")}
+                className="hidden sm:grid p-3 rounded-full hover:bg-[var(--surface)]"
+                aria-label="Translate"
+              >
+                <LanguagesIcon />
+              </button>
+              {draft.trim() ? (
+                <button
+                  onClick={() => sendMessage(draft)}
+                  className="bg-[#25D366] text-[#0a1931] p-3.5 rounded-full shadow"
+                  aria-label="Send"
+                >
+                  <SendIcon size={20} />
+                </button>
+              ) : (
+                <button
+                  onClick={() =>
+                    LIVE
+                      ? toggleVoiceNote()
+                      : showToast(
+                          "Voice note preview — hold to record in the full app",
+                        )
+                  }
+                  className={`${recording ? "bg-red-600 text-white" : "bg-[#25D366] text-[#0a1931]"} p-3.5 rounded-full shadow`}
+                  aria-label={
+                    LIVE
+                      ? recording
+                        ? "Stop and send voice note"
+                        : "Record voice note"
+                      : "Voice"
+                  }
+                >
+                  <MicIcon size={20} />
+                </button>
+              )}
+            </div>
+            <div className="flex gap-2 mt-2 overflow-x-auto no-scrollbar">
+              {[
+                ["Poll", () => setSheet("poll")],
+                ["Payment", () => setSheet("pay")],
+                ["Location", () => setSheet("location")],
+                ["GIF", () => setSheet("gif")],
+                ["Schedule", () => setSheet("schedule")],
+                [
+                  "AI",
+                  () => {
+                    sendMessage("Hi BB AI — help me draft a BENBAX update");
+                  },
+                ],
+              ].map(([C, T]) => (
+                <button
+                  onClick={T}
+                  className="px-3 py-1.5 rounded-full bg-[var(--surface)] text-xs font-bold whitespace-nowrap"
                   key={C}
                 >
                   {C}
                 </button>
               ))}
             </div>
-          )}
-          {showAttach && (
-            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 p-2 pop">
-              {[
-                ["Document", FileTextIcon, "doc"],
-                ["Photos", ImageIcon, "photo"],
-                ["Camera", CameraIcon, "camera"],
-                ["Poll", ChartColumnIcon, "poll"],
-                ["Location", MapPinIcon, "location"],
-                ["Sticker", StickerIcon, "sticker"],
-                ["GIF", GiftIcon, "gif"],
-                ["Payment", CreditCardIcon, "pay"],
-              ]
-                .filter(([, , F]) => !(LIVE && F === "doc"))
-                .map(([C, T, F]) => (
-                  <button
-                    onClick={() => {
-                      if (LIVE && F === "photo") photoInput.current?.click();
-                      else if (LIVE && F === "camera")
-                        cameraInput.current?.click();
-                      else if (F === "poll") setSheet("poll");
-                      else if (F === "location") setSheet("location");
-                      else if (F === "sticker") setSheet("sticker");
-                      else if (F === "gif") setSheet("gif");
-                      else if (F === "pay") setSheet("pay");
-                      else
-                        (sendMessage(`\uD83D\uDCCE ${C} shared`),
-                          showToast(`${C} shared in chat`));
-                      setShowAttach(false);
-                    }}
-                    className="flex flex-col items-center gap-1 text-[11px] font-bold py-2"
-                    key={C}
-                  >
-                    <span className="w-10 h-10 rounded-full bg-[#e8f6ee] text-[#075E54] grid place-items-center">
-                      <T size={18} />
-                    </span>
-                    {C}
-                  </button>
-                ))}
-            </div>
-          )}
-          {LIVE && (
-            <>
-              <input
-                ref={photoInput}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                className="hidden"
-                aria-label="Choose a photo to send"
-                onChange={(e) => {
-                  sendPhotoFile(e.target.files?.[0]);
-                  e.target.value = "";
-                }}
-              />
-              <input
-                ref={cameraInput}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="hidden"
-                aria-label="Take a photo to send"
-                onChange={(e) => {
-                  sendPhotoFile(e.target.files?.[0]);
-                  e.target.value = "";
-                }}
-              />
-            </>
-          )}
-          {recording && (
-            <div
-              className="flex items-center gap-3 px-3 py-2 mb-2 rounded-full bg-red-50 dark:bg-red-950 text-sm"
-              role="status"
-            >
-              <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse" />
-              <b>
-                Recording {Math.floor((Date.now() - recording.started) / 1000)}s
-              </b>
-              <span className="text-[var(--muted)] flex-1">
-                Tap the mic again to send
-              </span>
-              <button
-                onClick={cancelVoiceNote}
-                className="font-bold text-red-700"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-          <div className="flex items-end gap-1.5 sm:gap-2">
-            <button
-              onClick={() => setShowEmoji(!showEmoji)}
-              className="p-3 rounded-full hover:bg-[var(--surface)]"
-              aria-label="Emoji"
-            >
-              <SmileIcon />
-            </button>
-            <button
-              onClick={() => setShowAttach(!showAttach)}
-              className="p-3 rounded-full hover:bg-[var(--surface)]"
-              aria-label="Attach"
-            >
-              <PaperclipIcon />
-            </button>
-            <input
-              value={draft}
-              onChange={(C) => setDraft(C.target.value)}
-              onKeyDown={(C) => {
-                if (C.key === "Enter") sendMessage(draft);
-              }}
-              placeholder="Type a message"
-              className="flex-1 min-w-0 bg-[var(--surface)] rounded-full px-4 py-3 outline-none text-sm"
-            />
-            <button
-              onClick={() => setSheet("game")}
-              className="hidden sm:grid p-3 rounded-full hover:bg-[var(--surface)]"
-              aria-label="Games"
-            >
-              <Gamepad2Icon />
-            </button>
-            <button
-              onClick={() => setSheet("translate")}
-              className="hidden sm:grid p-3 rounded-full hover:bg-[var(--surface)]"
-              aria-label="Translate"
-            >
-              <LanguagesIcon />
-            </button>
-            {draft.trim() ? (
-              <button
-                onClick={() => sendMessage(draft)}
-                className="bg-[#25D366] text-[#0a1931] p-3.5 rounded-full shadow"
-                aria-label="Send"
-              >
-                <SendIcon size={20} />
-              </button>
-            ) : (
-              <button
-                onClick={() =>
-                  LIVE
-                    ? toggleVoiceNote()
-                    : showToast(
-                        "Voice note preview — hold to record in the full app",
-                      )
-                }
-                className={`${recording ? "bg-red-600 text-white" : "bg-[#25D366] text-[#0a1931]"} p-3.5 rounded-full shadow`}
-                aria-label={
-                  LIVE
-                    ? recording
-                      ? "Stop and send voice note"
-                      : "Record voice note"
-                    : "Voice"
-                }
-              >
-                <MicIcon size={20} />
-              </button>
-            )}
           </div>
-          <div className="flex gap-2 mt-2 overflow-x-auto no-scrollbar">
-            {[
-              ["Poll", () => setSheet("poll")],
-              ["Payment", () => setSheet("pay")],
-              ["Location", () => setSheet("location")],
-              ["GIF", () => setSheet("gif")],
-              ["Schedule", () => setSheet("schedule")],
-              [
-                "AI",
-                () => {
-                  sendMessage("Hi BB AI — help me draft a BENBAX update");
-                },
-              ],
-            ].map(([C, T]) => (
-              <button
-                onClick={T}
-                className="px-3 py-1.5 rounded-full bg-[var(--surface)] text-xs font-bold whitespace-nowrap"
-                key={C}
-              >
-                {C}
-              </button>
-            ))}
-          </div>
-        </div>
+        )}
       </section>
     );
   }

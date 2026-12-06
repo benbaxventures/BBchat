@@ -21,6 +21,7 @@ export function useLive({ enabled, activeChatId, onIncoming, onError }) {
   const [chats, setChats] = React.useState([]);
   // connecting | online | offline (live updates)
   const [connection, setConnection] = React.useState("connecting");
+  const [blocked, setBlocked] = React.useState([]); // ids of the people you blocked
 
   const meRef = React.useRef(null);
   const chatsRef = React.useRef(chats);
@@ -121,12 +122,17 @@ export function useLive({ enabled, activeChatId, onIncoming, onError }) {
       if (!session) {
         meRef.current = null;
         (setMe(null), setProfile(null), setChats([]), setStatus("signedOut"));
+        setBlocked([]);
         return null;
       }
       meRef.current = session.user.id;
       setMe(session.user.id);
-      const p = await api.getProfile(session.user.id);
+      const [p, ids] = await Promise.all([
+        api.getProfile(session.user.id),
+        api.listBlocked().catch(() => []),
+      ]);
       setProfile(p);
+      setBlocked(ids);
       setStatus("signedIn");
       await refreshChats();
       return p;
@@ -450,12 +456,37 @@ export function useLive({ enabled, activeChatId, onIncoming, onError }) {
     }
   }, [applySession]);
 
+  const block = React.useCallback(async (userId) => {
+    await api.block(userId);
+    setBlocked((ids) => (ids.includes(userId) ? ids : [...ids, userId]));
+  }, []);
+
+  const unblock = React.useCallback(async (userId) => {
+    await api.unblock(userId);
+    setBlocked((ids) => ids.filter((id) => id !== userId));
+  }, []);
+
+  const reportUser = React.useCallback(
+    (userId, reason, messageId) => api.reportUser(userId, reason, messageId),
+    [],
+  );
+
+  const membersOf = React.useCallback(
+    (chatId) => membersRef.current[chatId] ?? {},
+    [],
+  );
+
   return {
     status,
     me,
     profile,
     chats,
     connection,
+    blocked,
+    block,
+    unblock,
+    reportUser,
+    membersOf,
     sendCode,
     verifyCode,
     saveProfile,

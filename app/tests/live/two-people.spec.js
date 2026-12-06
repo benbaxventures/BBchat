@@ -1,5 +1,5 @@
 // Live mode, end to end: real sign-in codes, real chats, messages arriving live.
-// Uses the local backend's test numbers +233 20 000 0001…0009 (code 123456, no SMS sent).
+// Uses the local backend's test numbers +233 20 000 0001…0019 (code 123456, no SMS sent).
 import { test, expect } from "@playwright/test";
 
 const run = Date.now().toString(36); // unique text per run (the local database keeps old runs)

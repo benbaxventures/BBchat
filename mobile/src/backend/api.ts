@@ -133,6 +133,7 @@ export function toUiChat(row: ChatRow, prev?: Chat): Chat {
     unread: row.unread,
     isGroup: row.is_group,
     phone: row.other_phone ?? undefined,
+    otherId: row.other_user_id ?? undefined,
     members: prev?.members,
     messages: prev?.messages ?? [],
     loaded: prev?.loaded ?? false,
@@ -209,16 +210,52 @@ export async function loadChat(chatId: string) {
     call<MessageRow[]>(
       sb.from("messages").select(MESSAGE_COLUMNS).eq("chat_id", chatId).order("created_at", { ascending: false }).limit(100),
     ),
-    call<{ user_id: string; role: string; profiles: Member | null }[]>(
+    call<MemberRow[]>(
       sb.from("chat_members").select("user_id,role,profiles(name,color,phone)").eq("chat_id", chatId),
     ),
   ]);
   rows.reverse();
   const pollIds = rows.filter((r) => r.kind === "poll").map((r) => r.id);
   const votes = pollIds.length ? await loadVotes(pollIds) : [];
+  return { rows, members: membersById(members), votes };
+}
+
+type MemberRow = { user_id: string; role: string; profiles: Member | null };
+const membersById = (members: MemberRow[]): Members => {
   const byId: Members = {};
   for (const m of members) byId[m.user_id] = { role: m.role, ...(m.profiles ?? {}) };
-  return { rows, members: byId, votes };
+  return byId;
+};
+
+/** A chat's members, by account id. */
+export async function listMembers(chatId: string): Promise<Members> {
+  const sb = await getClient();
+  return membersById(await call<MemberRow[]>(sb.from("chat_members").select("user_id,role,profiles(name,color,phone)").eq("chat_id", chatId)));
+}
+
+// ---------------------------------------------------------------- safety
+
+/** The ids of the people you blocked. */
+export async function listBlocked(): Promise<string[]> {
+  const sb = await getClient();
+  return (await call<{ blocked_id: string }[]>(sb.from("blocks").select("blocked_id"))).map((r) => r.blocked_id);
+}
+
+export async function block(userId: string) {
+  const sb = await getClient();
+  const { error } = await sb.from("blocks").insert({ blocked_id: userId });
+  if (error && error.code !== "23505") throw error; // already blocked: fine
+}
+
+export async function unblock(userId: string) {
+  const sb = await getClient();
+  await call(sb.from("blocks").delete().eq("blocked_id", userId));
+}
+
+/** Reports go to BENBAX only; the reported person isn't told. */
+export async function reportUser(userId: string, reason: string, messageId: string | null = null) {
+  const sb = await getClient();
+  await call(sb.from("reports").insert({ reported_user_id: userId, reason: reason.slice(0, 500), message_id: messageId }));
 }
 
 export async function loadVotes(messageIds: string[]): Promise<Vote[]> {

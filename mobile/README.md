@@ -25,7 +25,7 @@ Never put the `service_role` key in the app. In live mode:
 - **Kept on this phone:** pin, archive, mute, the profile picture, status updates (marked as a preview), the dashboard.
 - **Not yet:** documents, reactions and stars shared with others, deleting for everyone, calls, alerts when the app is closed (push).
 
-Try it locally: start the backend (`supabase/local/up.sh` from the repository root), put the two values it prints into `mobile/.env.local` (as `EXPO_PUBLIC_…`), then `npm run web` and sign in with +233 20 000 0001 … 0009, code 123456 (no SMS is sent). `npm run test:live` runs a live chat between this app and the web app against that backend.
+Try it locally: start the backend (`supabase/local/up.sh` from the repository root), put the two values it prints into `mobile/.env.local` (as `EXPO_PUBLIC_…`), then `npm run web` and sign in with +233 20 000 0001 … 0019, code 123456 (no SMS is sent). `npm run test:live` runs a live chat between this app and the web app against that backend.
 
 ## Checks
 

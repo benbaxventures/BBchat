@@ -141,6 +141,7 @@ export function toUiChat(row, prev) {
     fav: prev?.fav ?? false,
     group: row.is_group,
     otherPhone: row.other_phone,
+    otherId: row.other_user_id ?? null,
     messages: prev?.messages ?? [],
     loaded: prev?.loaded ?? false,
   };
@@ -345,6 +346,38 @@ export async function subscribe(
 // ---------------------------------------------------------------- photos and voice notes
 
 /** Private storage bucket for chat media; only chat members can add or read (supabase/migrations). */
+// ---------------------------------------------------------------- safety
+
+/** The ids of the people you blocked. */
+export async function listBlocked() {
+  const sb = await getClient();
+  const rows = await call(sb.from("blocks").select("blocked_id"));
+  return rows.map((r) => r.blocked_id);
+}
+
+export async function block(userId) {
+  const sb = await getClient();
+  const { error } = await sb.from("blocks").insert({ blocked_id: userId });
+  if (error && error.code !== "23505") throw error; // already blocked: fine
+}
+
+export async function unblock(userId) {
+  const sb = await getClient();
+  await call(sb.from("blocks").delete().eq("blocked_id", userId));
+}
+
+/** Reports go to BENBAX only; the reported person isn't told. */
+export async function reportUser(userId, reason, messageId = null) {
+  const sb = await getClient();
+  await call(
+    sb.from("reports").insert({
+      reported_user_id: userId,
+      reason: reason.slice(0, 500),
+      message_id: messageId,
+    }),
+  );
+}
+
 export const MEDIA_BUCKET = "chat-media";
 /** The bucket's limit (10 MB). */
 export const MEDIA_MAX_BYTES = 10 * 1024 * 1024;

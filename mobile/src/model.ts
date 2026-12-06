@@ -40,6 +40,8 @@ export type Chat = {
   members?: string[];
   /** The other person's number, in one-to-one live chats. */
   phone?: string;
+  /** The other person's account id, in one-to-one live chats (block, report). */
+  otherId?: string;
   messages: Message[];
   /** Live mode: the history has been fetched. */
   loaded?: boolean;

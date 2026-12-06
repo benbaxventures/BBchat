@@ -36,5 +36,5 @@ Put these two lines in app/.env.local, then run the app (npm run dev):
 VITE_SUPABASE_URL=http://localhost:54321
 VITE_SUPABASE_ANON_KEY=$ANON_KEY
 
-Sign in with +233 20 000 0001 … +233 20 000 0009, code 123456 (no SMS is sent).
+Sign in with +233 20 000 0001 … +233 20 000 0019, code 123456 (no SMS is sent).
 MSG

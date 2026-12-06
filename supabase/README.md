@@ -69,7 +69,7 @@ VITE_SUPABASE_URL=http://localhost:54321
 VITE_SUPABASE_ANON_KEY=…
 ```
 
-Then run the app (`npm run dev` in `app/`) and sign in with **+233 20 000 0001** to **+233 20 000 0009**, code **123456**. No SMS is sent. Open a second browser (or a private window) to be the other person.
+Then run the app (`npm run dev` in `app/`) and sign in with **+233 20 000 0001** to **+233 20 000 0019**, code **123456**. No SMS is sent. Open a second browser (or a private window) to be the other person.
 
 | Command (in `app/`) | What it does |
 |---|---|
